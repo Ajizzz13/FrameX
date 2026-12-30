@@ -11,6 +11,9 @@ use std::collections::VecDeque;
 use std::fs::{self, File};
 use std::io::BufWriter;
 use std::path::Path;
+use std::sync::mpsc::{self, Sender};
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const MAX_PENDING_MUX_SAMPLES: usize = 4_000;
@@ -105,6 +108,97 @@ enum MuxSample {
     },
 }
 
+enum MuxCommand {
+    Sample(MuxSample),
+    Finish,
+}
+
+struct MuxWorker {
+    sender: Option<Sender<MuxCommand>>,
+    handle: Option<JoinHandle<()>>,
+    error: Arc<Mutex<Option<String>>>,
+}
+
+impl MuxWorker {
+    fn spawn(mut writer: FragmentWriter<BufWriter<File>>) -> Result<Self, String> {
+        let (sender, receiver) = mpsc::channel::<MuxCommand>();
+        let error = Arc::new(Mutex::new(None));
+        let worker_error = Arc::clone(&error);
+        let handle = std::thread::Builder::new()
+            .name("framex-mux".to_string())
+            .spawn(move || {
+                loop {
+                    match receiver.recv() {
+                        Ok(MuxCommand::Sample(sample)) => {
+                            if let Err(err) = write_mux_sample(&mut writer, &sample) {
+                                if let Ok(mut slot) = worker_error.lock() {
+                                    if slot.is_none() {
+                                        *slot = Some(format!("cannot write sample: {err}"));
+                                    }
+                                }
+                                // Drain until Finish so the sender never blocks and
+                                // queued samples are discarded after a write failure.
+                                while let Ok(command) = receiver.recv() {
+                                    if matches!(command, MuxCommand::Finish) {
+                                        break;
+                                    }
+                                }
+                                break;
+                            }
+                        }
+                        Ok(MuxCommand::Finish) | Err(_) => break,
+                    }
+                }
+                if let Err(err) = writer.flush() {
+                    if let Ok(mut slot) = worker_error.lock() {
+                        if slot.is_none() {
+                            *slot = Some(format!("cannot flush MP4: {err}"));
+                        }
+                    }
+                }
+            })
+            .map_err(|err| format!("cannot start mux worker: {err}"))?;
+        Ok(Self {
+            sender: Some(sender),
+            handle: Some(handle),
+            error,
+        })
+    }
+
+    fn send(&self, sample: MuxSample) -> Result<(), String> {
+        let Some(sender) = self.sender.as_ref() else {
+            return Err("mux worker has stopped".to_string());
+        };
+        sender
+            .send(MuxCommand::Sample(sample))
+            .map_err(|_| "mux worker has stopped".to_string())
+    }
+
+    fn peek_error(&self) -> Option<String> {
+        self.error.lock().ok().and_then(|slot| slot.clone())
+    }
+
+    fn take_error(&self) -> Option<String> {
+        self.error.lock().ok().and_then(|mut slot| slot.take())
+    }
+
+    fn shutdown(&mut self) -> Option<String> {
+        if let Some(sender) = self.sender.take() {
+            let _ = sender.send(MuxCommand::Finish);
+        }
+        if let Some(handle) = self.handle.take() {
+            let _ = handle.join();
+        }
+        self.take_error()
+    }
+}
+
+impl Drop for MuxWorker {
+    fn drop(&mut self) {
+        let _ = self.shutdown();
+    }
+}
+
 pub struct Session {
     config: ValidatedConfig,
     state: SessionState,
@@ -116,7 +210,7 @@ pub struct Session {
     controller: AdaptiveController,
     config_video: Option<VideoConfig>,
     config_audio: Option<AudioConfig>,
-    muxer: Option<FragmentWriter<BufWriter<File>>>,
+    muxer: Option<MuxWorker>,
     pending_mux_samples: VecDeque<MuxSample>,
     prev_video: Option<PendingVideo>,
     video_pts_offset_us: Option<i64>,
@@ -266,13 +360,15 @@ impl Session {
             .ok()
             .filter(|value| *value > 0)
             .ok_or_else(|| format!("invalid video height: {height}"))?;
-        let video = VideoConfig {
+        let raw_video = VideoConfig {
             mime: mime.to_string(),
             width,
             height,
             csd0: csd0.to_vec(),
             csd1: csd1.to_vec(),
         };
+        let video =
+            framex_muxer::normalize_video_config(&raw_video).map_err(|err| err.to_string())?;
         framex_muxer::build_init_segment(&video, None).map_err(|err| err.to_string())?;
         self.config_video = Some(video);
         self.try_open_muxer(false)
@@ -341,16 +437,17 @@ impl Session {
         let writer = BufWriter::with_capacity(256 * 1024, file);
         let mut muxer = FragmentWriter::new(writer, &video, audio.as_ref())
             .map_err(|err| format!("cannot write MP4 header: {err}"))?;
-
-        while let Some(sample) = self.pending_mux_samples.pop_front() {
-            if let Err(err) = write_mux_sample(&mut muxer, &sample) {
-                return Err(format!("cannot write pending sample: {err}"));
-            }
-        }
         muxer
             .flush()
             .map_err(|err| format!("cannot flush MP4 header: {err}"))?;
-        self.muxer = Some(muxer);
+        let worker = MuxWorker::spawn(muxer)?;
+
+        while let Some(sample) = self.pending_mux_samples.pop_front() {
+            if let Err(err) = worker.send(sample) {
+                return Err(format!("cannot write pending sample: {err}"));
+            }
+        }
+        self.muxer = Some(worker);
         Ok(())
     }
 
@@ -361,24 +458,29 @@ impl Session {
                 return;
             }
         }
-        let result = self
-            .muxer
-            .as_mut()
-            .map(|muxer| write_mux_sample(muxer, &sample));
-        match result {
-            Some(Ok(())) => {}
-            Some(Err(err)) => self.fail(format!("cannot write sample: {err}")),
-            None => {
-                if self.pending_mux_samples.len() < MAX_PENDING_MUX_SAMPLES {
-                    self.pending_mux_samples.push_back(sample);
-                }
+        if let Some(worker) = self.muxer.as_ref() {
+            if let Err(err) = worker.send(sample) {
+                self.fail(err);
             }
+        } else if self.pending_mux_samples.len() < MAX_PENDING_MUX_SAMPLES {
+            self.pending_mux_samples.push_back(sample);
+        }
+    }
+
+    fn check_mux_error(&mut self) {
+        if self.fatal {
+            return;
+        }
+        let error = self.muxer.as_ref().and_then(|worker| worker.peek_error());
+        if let Some(message) = error {
+            self.fail(message);
         }
     }
 
     /// Submits one encoded video access unit. Returns true when the sample was
     /// kept (or dropped by Fixed pacing is false).
     pub fn submit_video(&mut self, data: Vec<u8>, pts_us: i64, flags: i32) -> bool {
+        self.check_mux_error();
         if self.state != SessionState::Recording || data.is_empty() {
             return false;
         }
@@ -425,6 +527,7 @@ impl Session {
     /// Submits one encoded AAC access unit with presentation time in
     /// microseconds from the start of the recording.
     pub fn submit_audio(&mut self, data: Vec<u8>, pts_us: i64, sample_count: u32) -> bool {
+        self.check_mux_error();
         if self.state != SessionState::Recording || data.is_empty() || !self.config.audio_enabled {
             return false;
         }
@@ -497,18 +600,14 @@ impl Session {
                 is_sync: prev.is_keyframe,
                 data: prev.data,
             };
-            let mut write_error: Option<String> = None;
-            if let Some(muxer) = self.muxer.as_mut() {
-                if let Err(err) = write_mux_sample(muxer, &sample) {
-                    write_error = Some(format!("cannot write final frame: {err}"));
+            if let Some(muxer) = self.muxer.as_ref() {
+                if let Err(err) = muxer.send(sample) {
+                    if !self.fatal {
+                        self.fail(err);
+                    }
                 }
             } else {
                 self.pending_mux_samples.push_back(sample);
-            }
-            if let Some(message) = write_error {
-                if !self.fatal {
-                    self.fail(message);
-                }
             }
         }
         if self.muxer.is_none() && self.config_video.is_some() {
@@ -518,10 +617,15 @@ impl Session {
                 }
             }
         }
-        if let Some(mut muxer) = self.muxer.take() {
-            if let Err(err) = muxer.flush() {
+        if let Some(worker) = self.muxer.take() {
+            if let Some(err) = worker.peek_error() {
                 if !self.fatal {
-                    self.fail(format!("cannot flush MP4: {err}"));
+                    self.fail(err);
+                }
+            }
+            if let Some(err) = worker.shutdown() {
+                if !self.fatal {
+                    self.fail(err);
                 }
             }
         }
@@ -685,10 +789,10 @@ impl Session {
             Some(ring) => (ring.used_kb(), (ring.capacity_bytes() as u64) / 1024),
             None => (0, 0),
         };
-        let error = if self.last_error.is_empty() {
-            None
-        } else {
+        let error = if !self.last_error.is_empty() {
             Some(self.last_error.clone())
+        } else {
+            self.muxer.as_ref().and_then(|worker| worker.peek_error())
         };
         Stats {
             state: self.state.as_str().to_string(),
@@ -1022,6 +1126,51 @@ mod tests {
 
         // Replay is disabled, so saving returns an error without touching the file.
         assert!(session.save_replay(&dir.file("nope.mp4")).is_err());
+    }
+
+    #[test]
+    fn accepts_hevc_annexb_config_and_normalizes_samples_and_replay_plan() {
+        let dir = TempDir::new("hevc_annexb");
+        let mut session = Session::new(&config_json(&dir, "auto")).unwrap();
+        session.start(0, 0).unwrap();
+        let mut csd0 = Vec::new();
+        for nal in [
+            &[0x40u8, 0x01, 0x0c, 0x01, 0xff, 0xff, 0x01, 0x60][..],
+            &[
+                0x42, 0x01, 0x01, 0x01, 0x60, 0x00, 0x00, 0x03, 0x00, 0x90, 0x00, 0x00, 0x03, 0x00,
+                0x00, 0x03, 0x00, 0x5d, 0xac, 0x59,
+            ][..],
+            &[0x44, 0x01, 0xc1, 0x72, 0xb4, 0x62, 0x40][..],
+        ] {
+            csd0.extend_from_slice(&[0, 0, 0, 1]);
+            csd0.extend_from_slice(nal);
+        }
+        session
+            .configure_video("video/hevc", 1080, 1920, &csd0, &[])
+            .unwrap();
+        assert!(session.submit_video(vec![0, 0, 0, 1, 0x26, 0x01, 0xaa, 0xbb], 0, 1));
+        assert!(session.submit_video(vec![0, 0, 0, 1, 0x02, 0x01, 0xcc], 16_667, 0));
+        let plan = session.extract_replay().unwrap();
+        assert_eq!(plan.video.mime, "video/hevc");
+        assert!(plan.video.csd0.len() >= 23);
+        assert_eq!(plan.video.csd0[0], 1);
+        assert!(plan.video.csd1.is_empty());
+        session.finish(50_000).unwrap();
+
+        let bytes = fs::read(session.output_file()).unwrap();
+        let boxes = top_level_kinds(&bytes);
+        assert_eq!(boxes[0], *b"ftyp");
+        assert_eq!(boxes[1], *b"moov");
+        assert!(bytes.windows(4).any(|window| window == b"hvcC"));
+        assert_eq!(boxes.iter().filter(|kind| *kind == b"moof").count(), 2);
+        let first_mdat = bytes
+            .windows(4)
+            .position(|window| window == b"mdat")
+            .unwrap();
+        assert_eq!(
+            &bytes[first_mdat + 4..first_mdat + 12],
+            &[0, 0, 0, 4, 0x26, 0x01, 0xaa, 0xbb]
+        );
     }
 
     #[test]

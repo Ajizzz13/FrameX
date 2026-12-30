@@ -29,9 +29,11 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.IBinder
 import android.os.PowerManager
+import android.os.Process
 import android.os.SystemClock
 import android.util.DisplayMetrics
 import android.util.Log
+import android.view.Display
 import android.view.Surface
 import android.view.WindowManager
 import androidx.core.app.NotificationCompat
@@ -167,9 +169,10 @@ class RecordingService : Service() {
             RecorderRepository.addEvent(EventKind.ERROR, message)
         }
 
+        @Suppress("UNUSED_PARAMETER")
         override fun onReplaySaved(path: String) {
-            RecorderRepository.onReplaySaved(path)
-            postReplaySavedNotification(path)
+            // The native layer reports its private render path. The service
+            // announces the public MediaStore path once publishing completes.
         }
     }
 
@@ -423,16 +426,26 @@ class RecordingService : Service() {
                 } else {
                     MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR
                 }
+                val frameRate = resolvedEncoderFrameRate()
                 val format = MediaFormat.createVideoFormat(mime, size.width, size.height).apply {
                     setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
                     setInteger(MediaFormat.KEY_BIT_RATE, settings.bitrateKbps * 1000)
-                    setInteger(MediaFormat.KEY_FRAME_RATE, settings.fps.hintFps)
+                    setInteger(MediaFormat.KEY_FRAME_RATE, frameRate)
+                    setInteger(MediaFormat.KEY_OPERATING_RATE, frameRate)
+                    setInteger(MediaFormat.KEY_PRIORITY, 0)
+                    setInteger(MediaFormat.KEY_LATENCY, 1)
                     setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
                     setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0)
                     setInteger(MediaFormat.KEY_BITRATE_MODE, resolvedMode)
                 }
                 val codecThread = HandlerThread("framex-video-$label").also { it.start() }
                 thread = codecThread
+                runCatching {
+                    Process.setThreadPriority(
+                        codecThread.threadId,
+                        Process.THREAD_PRIORITY_DISPLAY,
+                    )
+                }
                 val codec = MediaCodec.createByCodecName(info.name)
                 createdCodec = codec
                 codecMime = mime
@@ -456,39 +469,68 @@ class RecordingService : Service() {
         )
     }
 
+    private fun resolvedEncoderFrameRate(): Int {
+        if (!settings.fps.isAuto) return settings.fps.hintFps
+        val display = getSystemService(DisplayManager::class.java)
+            ?.getDisplay(Display.DEFAULT_DISPLAY)
+        val peak = try {
+            display?.supportedModes?.maxOfOrNull { it.refreshRate } ?: 0f
+        } catch (_: Throwable) {
+            0f
+        }
+        if (peak <= 0f) return 60
+        return peak.roundToInt().coerceIn(30, 120)
+    }
+
     private inner class VideoCallback(looper: android.os.Looper) : MediaCodec.Callback() {
         override fun onInputBufferAvailable(codec: MediaCodec, index: Int) {
             // Surface input; the encoder pulls frames from its input surface.
         }
 
         override fun onOutputBufferAvailable(codec: MediaCodec, index: Int, info: MediaCodec.BufferInfo) {
+            var bytes: ByteArray? = null
+            var samplePtsUs = info.presentationTimeUs
+            var sampleFlags = info.flags
+            var submitHandle = 0L
+            val isEos = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
             try {
                 val size = info.size
                 val isConfig = info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0
-                val isEos = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
                 val sessionHandle = handle
                 if (size > 0 && !isConfig && acceptVideoSamples && sessionHandle != 0L) {
                     val buffer = codec.getOutputBuffer(index)
                     if (buffer != null) {
                         buffer.position(info.offset)
                         buffer.limit(info.offset + size)
-                        val bytes = ByteArray(size)
-                        buffer.get(bytes)
-                        FrameXNative.nativeSubmitVideoSample(
-                            sessionHandle,
-                            bytes,
-                            info.presentationTimeUs,
-                            info.flags,
-                        )
-                        reportLatency(sessionHandle, info.presentationTimeUs)
+                        val copy = ByteArray(size)
+                        buffer.get(copy)
+                        bytes = copy
+                        samplePtsUs = info.presentationTimeUs
+                        sampleFlags = info.flags
+                        submitHandle = sessionHandle
                     }
                 }
-                if (isEos) eosLatch.countDown()
             } catch (t: Throwable) {
                 failAsync(t.message ?: getString(R.string.error_unknown))
             } finally {
+                // Return the encoder buffer before touching JNI or the muxer.
                 runCatching { codec.releaseOutputBuffer(index, false) }
             }
+            val pending = bytes
+            if (pending != null && submitHandle != 0L) {
+                try {
+                    FrameXNative.nativeSubmitVideoSample(
+                        submitHandle,
+                        pending,
+                        samplePtsUs,
+                        sampleFlags,
+                    )
+                    reportLatency(submitHandle, samplePtsUs)
+                } catch (t: Throwable) {
+                    failAsync(t.message ?: getString(R.string.error_unknown))
+                }
+            }
+            if (isEos) eosLatch.countDown()
         }
 
         override fun onError(codec: MediaCodec, e: MediaCodec.CodecException) {
@@ -651,6 +693,9 @@ class RecordingService : Service() {
 
     private fun startAudioPump(sessionHandle: Long) {
         val thread = HandlerThread("framex-audio-pump").also { it.start() }
+        runCatching {
+            Process.setThreadPriority(thread.threadId, Process.THREAD_PRIORITY_AUDIO)
+        }
         audioPumpThread = thread
         val handler = Handler(thread.looper)
         val tick = object : Runnable {
@@ -838,6 +883,8 @@ class RecordingService : Service() {
         RecorderRepository.setSavingReplay(true)
         scope.launch {
             var failure: String? = null
+            var publicPath: String? = null
+            var renderTemp: File? = null
             try {
                 lifecycleMutex.withLock {
                     if (stopStarted.get()) return@withLock
@@ -845,15 +892,36 @@ class RecordingService : Service() {
                     if (sessionHandle == 0L) {
                         failure = getString(R.string.error_replay_failed, getString(R.string.error_unknown))
                     } else {
-                        val path = File(recordingsDir(), replayFileName(System.currentTimeMillis())).absolutePath
-                        val saved = FrameXNative.nativeSaveInstantReplay(sessionHandle, path)
+                        val temp = File(recordingsDir(), replayFileName(System.currentTimeMillis()))
+                        val saved = FrameXNative.nativeSaveInstantReplay(sessionHandle, temp.absolutePath)
                         if (!saved) {
                             val raw = runCatching { FrameXNative.nativeLastError(sessionHandle) }.getOrDefault("")
                             failure = getString(
                                 R.string.error_replay_failed,
                                 raw.ifBlank { getString(R.string.error_unknown) },
                             )
+                            runCatching { temp.delete() }
+                        } else {
+                            renderTemp = temp
                         }
+                    }
+                }
+                val temp = renderTemp
+                if (failure == null && temp != null) {
+                    try {
+                        publicPath = MediaStorePublisher.publishVideo(
+                            this@RecordingService,
+                            temp,
+                            temp.name,
+                        )
+                    } catch (t: Throwable) {
+                        Log.e(TAG, "publishing replay failed", t)
+                        failure = getString(
+                            R.string.error_replay_failed,
+                            getString(R.string.error_storage_failed),
+                        )
+                    } finally {
+                        runCatching { temp.delete() }
                     }
                 }
             } catch (t: Throwable) {
@@ -862,9 +930,15 @@ class RecordingService : Service() {
                     R.string.error_replay_failed,
                     t.message ?: getString(R.string.error_unknown),
                 )
+                renderTemp?.let { runCatching { it.delete() } }
             } finally {
                 replaySaving.set(false)
                 RecorderRepository.setSavingReplay(false)
+                val savedPath = publicPath
+                if (savedPath != null) {
+                    RecorderRepository.onReplaySaved(savedPath)
+                    postReplaySavedNotification(savedPath)
+                }
                 val message = failure
                 if (message != null && !stopStarted.get()) {
                     RecorderRepository.reportInlineError(message)
@@ -933,22 +1007,42 @@ class RecordingService : Service() {
             recordingStarted = false
 
             val failure = failureDetail ?: stopError
+            var publishFailure: String? = null
+            var publicPath: String? = null
+            if (failure == null && wasStarted && outputFileName.isNotEmpty()) {
+                val temp = File(recordingsDir(), outputFileName)
+                try {
+                    publicPath = MediaStorePublisher.publishVideo(
+                        this@RecordingService,
+                        temp,
+                        outputFileName,
+                    )
+                } catch (t: Throwable) {
+                    Log.e(TAG, "publishing recording failed", t)
+                    publishFailure = getString(R.string.error_storage_failed)
+                } finally {
+                    runCatching { temp.delete() }
+                }
+            } else if (outputFileName.isNotEmpty()) {
+                runCatching { File(recordingsDir(), outputFileName).delete() }
+            }
+            val finalFailure = failure ?: publishFailure
             val startFailure = duringStart || !wasStarted
-            if (failure != null) {
+            if (finalFailure != null) {
                 val message = getString(
                     if (startFailure) R.string.error_start_failed else R.string.error_recording_failed,
-                    failure,
+                    finalFailure,
                 )
                 RecorderRepository.reportError(message)
                 RecorderRepository.addEvent(EventKind.ERROR, message)
             } else {
-                RecorderRepository.onRecordingStopped(finalStats)
+                RecorderRepository.onRecordingStopped(finalStats, publicPath)
                 if (wasStarted) {
                     RecorderRepository.addEvent(
                         EventKind.RECORDING_STOPPED,
                         getString(
                             R.string.event_detail_recording_stopped,
-                            outputFileName,
+                            publicPath ?: outputFileName,
                             formatDuration(finalStats?.uptimeMs ?: 0L),
                         ),
                     )
@@ -1058,11 +1152,10 @@ class RecordingService : Service() {
     }
 
     private fun postReplaySavedNotification(path: String) {
-        val name = fileNameOf(path)
         val notification = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_record)
             .setContentTitle(getString(R.string.event_kind_replay_saved))
-            .setContentText(getString(R.string.saved_replay, name))
+            .setContentText(getString(R.string.saved_replay, path))
             .setStyle(NotificationCompat.BigTextStyle().bigText(getString(R.string.saved_replay, path)))
             .setContentIntent(openAppPendingIntent())
             .setAutoCancel(true)

@@ -62,4 +62,16 @@ class FormatTest {
         assertEquals("rec_20231114_221320.mp4", fileNameOf("/storage/emulated/0/rec_20231114_221320.mp4"))
         assertEquals("fallback", fileNameOf("fallback"))
     }
+
+    @Test
+    fun publicMediaPathsUseDedicatedFolders() {
+        assertEquals(
+            "Movies/FrameX/rec_20231114_221320.mp4",
+            publicMediaPath(PUBLIC_MOVIES_FOLDER, "rec_20231114_221320.mp4"),
+        )
+        assertEquals(
+            "Download/FrameX/replay_20231114_221320.mp4",
+            publicMediaPath("/$PUBLIC_DOWNLOADS_FOLDER/", "/replay_20231114_221320.mp4"),
+        )
+    }
 }

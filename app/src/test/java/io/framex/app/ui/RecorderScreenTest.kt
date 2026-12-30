@@ -162,9 +162,9 @@ class RecorderScreenTest {
             .performClick()
         assertEquals(1, replayClicks)
 
-        RecorderRepository.onReplaySaved("/tmp/replay_0001.mp4")
+        RecorderRepository.onReplaySaved("Movies/FrameX/replay_0001.mp4")
         compose.waitForIdle()
-        compose.onNodeWithText("Replay saved: replay_0001.mp4")
+        compose.onNodeWithText("Replay saved: Movies/FrameX/replay_0001.mp4")
             .performScrollTo()
             .assertIsDisplayed()
         assertEquals(RecorderPhase.RECORDING, RecorderRepository.state.value.phase)

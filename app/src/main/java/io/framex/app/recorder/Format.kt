@@ -61,3 +61,9 @@ fun replayFileName(epochMs: Long, timeZone: TimeZone = TimeZone.getDefault()): S
     "replay_${formatFileTimestamp(epochMs, timeZone)}.mp4"
 
 fun fileNameOf(path: String): String = path.substringAfterLast('/').ifEmpty { path }
+
+const val PUBLIC_MOVIES_FOLDER = "Movies/FrameX"
+const val PUBLIC_DOWNLOADS_FOLDER = "Download/FrameX"
+
+fun publicMediaPath(folder: String, displayName: String): String =
+    "${folder.trim('/')}/${displayName.trimStart('/')}"

@@ -37,9 +37,10 @@ class RecorderRepositoryTest {
         assertTrue(RecorderRepository.state.value.canSaveReplay)
 
         RecorderRepository.setSavingReplay(true)
-        RecorderRepository.onReplaySaved("/tmp/replay_test.mp4")
-        assertEquals("replay_test.mp4", RecorderRepository.state.value.lastReplayName)
+        RecorderRepository.onReplaySaved("Movies/FrameX/replay_test.mp4")
+        assertEquals("Movies/FrameX/replay_test.mp4", RecorderRepository.state.value.lastReplayName)
         assertEquals(EventKind.REPLAY_SAVED, RecorderRepository.state.value.events.first().kind)
+        assertEquals("Movies/FrameX/replay_test.mp4", RecorderRepository.state.value.events.first().detail)
 
         RecorderRepository.reportInlineError("replay failed")
         assertEquals("replay failed", RecorderRepository.state.value.errorMessage)
@@ -51,6 +52,8 @@ class RecorderRepositoryTest {
         assertEquals(RecorderPhase.IDLE, RecorderRepository.state.value.phase)
         assertTrue(RecorderRepository.state.value.canEditSettings)
         assertEquals("rec_test.mp4", RecorderRepository.state.value.lastOutputName)
+        RecorderRepository.onRecordingStopped(null, "Movies/FrameX/rec_test.mp4")
+        assertEquals("Movies/FrameX/rec_test.mp4", RecorderRepository.state.value.lastOutputName)
 
         RecorderRepository.reportError("start failed")
         assertEquals(RecorderPhase.ERROR, RecorderRepository.state.value.phase)

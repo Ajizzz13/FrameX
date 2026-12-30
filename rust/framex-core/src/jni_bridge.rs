@@ -74,23 +74,6 @@ fn notify_replay_saved(env: &mut JNIEnv, handle: jlong, path: &str) {
     clear_pending_exception(env);
 }
 
-fn notify_stats(env: &mut JNIEnv, handle: jlong, stats_json: &str) {
-    let Some(callback) = callback_for(handle) else {
-        return;
-    };
-    let Ok(stats_string) = env.new_string(stats_json) else {
-        return;
-    };
-    let stats_object: JObject = stats_string.into();
-    let _ = env.call_method(
-        callback.as_obj(),
-        "onStatsUpdate",
-        "(Ljava/lang/String;)V",
-        &[JValue::Object(&stats_object)],
-    );
-    clear_pending_exception(env);
-}
-
 fn notify_error(env: &mut JNIEnv, handle: jlong, code: i32, message: &str) {
     let Some(callback) = callback_for(handle) else {
         return;
@@ -227,7 +210,7 @@ pub extern "system" fn Java_io_framex_app_bridge_FrameXNative_nativeSaveInstantR
 
 #[no_mangle]
 pub extern "system" fn Java_io_framex_app_bridge_FrameXNative_nativeGetStats<'local>(
-    mut env: JNIEnv<'local>,
+    env: JNIEnv<'local>,
     _this: JObject<'local>,
     handle: jlong,
 ) -> jstring {
@@ -238,7 +221,6 @@ pub extern "system" fn Java_io_framex_app_bridge_FrameXNative_nativeGetStats<'lo
         }
         None => "{}".to_string(),
     };
-    notify_stats(&mut env, handle, &json);
     match env.new_string(json) {
         Ok(output) => output.into_raw(),
         Err(_) => std::ptr::null_mut(),

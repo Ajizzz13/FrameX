@@ -68,6 +68,7 @@
     <string name="error_start_failed">Recording could not start: %1$s</string>
     <string name="error_recording_failed">Recording stopped: %1$s</string>
     <string name="error_replay_failed">Replay could not be saved: %1$s</string>
+    <string name="error_storage_failed">Could not save the file to Movies or Downloads.</string>
     <string name="error_unknown">unknown error</string>
     <string name="error_no_encoder">No compatible video encoder on this device.</string>
 

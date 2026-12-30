@@ -68,6 +68,7 @@
     <string name="error_start_failed">Rekaman gagal dimulai: %1$s</string>
     <string name="error_recording_failed">Rekaman terhenti: %1$s</string>
     <string name="error_replay_failed">Replay gagal disimpan: %1$s</string>
+    <string name="error_storage_failed">Tidak dapat menyimpan file ke Movies atau Downloads.</string>
     <string name="error_unknown">kesalahan tidak diketahui</string>
     <string name="error_no_encoder">Tidak ada encoder video yang cocok di perangkat ini.</string>
 

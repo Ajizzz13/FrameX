@@ -6,6 +6,7 @@
 //! frame rate video and makes instant replay extraction trivial: a replay file
 //! is the same header followed by the selected fragments.
 
+use std::borrow::Cow;
 use std::fmt;
 use std::io::Write;
 
@@ -45,9 +46,9 @@ pub struct VideoConfig {
     pub mime: String,
     pub width: u16,
     pub height: u16,
-    /// HEVC: hvcC record. H.264: SPS, Annex B or raw.
+    /// HEVC: hvcC record or Annex B / length-prefixed parameter sets. H.264: SPS, Annex B or raw.
     pub csd0: Vec<u8>,
-    /// H.264: PPS, Annex B or raw. Empty for HEVC.
+    /// HEVC: optional extra parameter sets. H.264: PPS, Annex B or raw.
     pub csd1: Vec<u8>,
 }
 
@@ -217,6 +218,295 @@ pub fn build_avcc(sps: &[u8], pps: &[u8]) -> Result<Vec<u8>, MuxError> {
     Ok(out)
 }
 
+fn starts_with_start_code(data: &[u8]) -> bool {
+    data.starts_with(&[0, 0, 0, 1]) || data.starts_with(&[0, 0, 1])
+}
+
+fn contains_start_code(data: &[u8]) -> bool {
+    data.windows(3).any(|window| window == [0, 0, 1])
+}
+
+fn trim_trailing_zeros(mut nal: &[u8]) -> &[u8] {
+    while nal.len() > 1 && nal.last() == Some(&0) {
+        nal = &nal[..nal.len() - 1];
+    }
+    nal
+}
+
+fn is_valid_length_prefixed(data: &[u8]) -> bool {
+    if data.len() < 5 {
+        return false;
+    }
+    let mut pos = 0usize;
+    let mut count = 0usize;
+    while pos + 4 <= data.len() {
+        let length =
+            u32::from_be_bytes([data[pos], data[pos + 1], data[pos + 2], data[pos + 3]]) as usize;
+        if length == 0 {
+            return false;
+        }
+        pos += 4;
+        if length > data.len() - pos {
+            return false;
+        }
+        pos += length;
+        count += 1;
+    }
+    count > 0 && pos == data.len()
+}
+
+fn annexb_to_length_prefixed(data: &[u8]) -> Vec<u8> {
+    let nals = split_annexb(data);
+    let mut out = Vec::with_capacity(data.len() + nals.len() * 4);
+    for nal in nals {
+        if nal.is_empty() {
+            continue;
+        }
+        push_u32(&mut out, nal.len() as u32);
+        out.extend_from_slice(nal);
+    }
+    out
+}
+
+/// Converts Annex B access units to the 4 byte length prefixed form expected
+/// inside MP4 samples. Already length prefixed or unrecognized buffers pass
+/// through unchanged.
+fn normalize_video_sample(data: &[u8]) -> Cow<'_, [u8]> {
+    if data.is_empty() {
+        return Cow::Borrowed(data);
+    }
+    if data.starts_with(&[0, 0, 0, 1]) {
+        return Cow::Owned(annexb_to_length_prefixed(data));
+    }
+    if is_valid_length_prefixed(data) {
+        return Cow::Borrowed(data);
+    }
+    if data.starts_with(&[0, 0, 1]) || contains_start_code(data) {
+        return Cow::Owned(annexb_to_length_prefixed(data));
+    }
+    Cow::Borrowed(data)
+}
+
+fn is_hvcc_record(csd0: &[u8]) -> bool {
+    csd0.len() >= 23 && csd0[0] == 1 && !starts_with_start_code(csd0)
+}
+
+fn hevc_nal_type(nal: &[u8]) -> Option<u8> {
+    nal.first().map(|byte| (byte >> 1) & 0x3f)
+}
+
+fn remove_emulation_prevention(payload: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(payload.len());
+    let mut zeros = 0usize;
+    for &byte in payload {
+        if zeros >= 2 && byte == 0x03 {
+            zeros = 0;
+            continue;
+        }
+        out.push(byte);
+        if byte == 0 {
+            zeros += 1;
+        } else {
+            zeros = 0;
+        }
+    }
+    out
+}
+
+struct BitReader<'a> {
+    data: &'a [u8],
+    bit_pos: usize,
+}
+
+impl<'a> BitReader<'a> {
+    fn new(data: &'a [u8]) -> Self {
+        Self { data, bit_pos: 0 }
+    }
+
+    fn read_bits(&mut self, count: u32) -> Option<u64> {
+        if count > 64 {
+            return None;
+        }
+        let mut value = 0u64;
+        for _ in 0..count {
+            let byte = *self.data.get(self.bit_pos / 8)?;
+            let bit = (byte >> (7 - (self.bit_pos % 8))) & 1;
+            value = (value << 1) | u64::from(bit);
+            self.bit_pos += 1;
+        }
+        Some(value)
+    }
+}
+
+struct HevcPtl {
+    profile_space: u8,
+    tier_flag: u8,
+    profile_idc: u8,
+    compat_flags: u32,
+    constraint: u64,
+    level_idc: u8,
+    max_sub_layers_minus1: u8,
+    temporal_id_nested: bool,
+}
+
+fn hevc_sps_ptl(sps: &[u8]) -> Result<HevcPtl, MuxError> {
+    if sps.len() < 4 {
+        return Err(MuxError::InvalidConfig(
+            "HEVC SPS is too short to contain profile_tier_level".into(),
+        ));
+    }
+    let rbsp = remove_emulation_prevention(&sps[2..]);
+    let mut reader = BitReader::new(&rbsp);
+    let read = |reader: &mut BitReader<'_>, count: u32| {
+        reader.read_bits(count).ok_or_else(|| {
+            MuxError::InvalidConfig("HEVC SPS ended inside profile_tier_level".into())
+        })
+    };
+    let _vps_id = read(&mut reader, 4)?;
+    let max_sub_layers_minus1 = read(&mut reader, 3)? as u8;
+    let temporal_id_nested = read(&mut reader, 1)? != 0;
+    let profile_space = read(&mut reader, 2)? as u8;
+    let tier_flag = read(&mut reader, 1)? as u8;
+    let profile_idc = read(&mut reader, 5)? as u8;
+    let compat_flags = read(&mut reader, 32)? as u32;
+    let constraint = read(&mut reader, 48)?;
+    let level_idc = read(&mut reader, 8)? as u8;
+    Ok(HevcPtl {
+        profile_space,
+        tier_flag,
+        profile_idc,
+        compat_flags,
+        constraint,
+        level_idc,
+        max_sub_layers_minus1,
+        temporal_id_nested,
+    })
+}
+
+fn hevc_length_prefixed_nals(data: &[u8]) -> Vec<&[u8]> {
+    let mut out = Vec::new();
+    let mut pos = 0usize;
+    while pos + 4 <= data.len() {
+        let length =
+            u32::from_be_bytes([data[pos], data[pos + 1], data[pos + 2], data[pos + 3]]) as usize;
+        pos += 4;
+        if length == 0 || length > data.len() - pos {
+            break;
+        }
+        out.push(&data[pos..pos + length]);
+        pos += length;
+    }
+    out
+}
+
+fn collect_hevc_parameter_sets<'a>(
+    chunk: &'a [u8],
+    vps: &mut Vec<&'a [u8]>,
+    sps: &mut Vec<&'a [u8]>,
+    pps: &mut Vec<&'a [u8]>,
+) {
+    if chunk.is_empty() {
+        return;
+    }
+    let nals: Vec<&[u8]> = if chunk.starts_with(&[0, 0, 0, 1]) {
+        split_annexb(chunk)
+    } else if is_valid_length_prefixed(chunk) {
+        hevc_length_prefixed_nals(chunk)
+    } else if starts_with_start_code(chunk) || contains_start_code(chunk) {
+        split_annexb(chunk)
+    } else {
+        vec![chunk]
+    };
+    for raw in nals {
+        let nal = trim_trailing_zeros(raw);
+        if nal.len() < 2 {
+            continue;
+        }
+        match hevc_nal_type(nal) {
+            Some(32) if !vps.contains(&nal) => vps.push(nal),
+            Some(33) if !sps.contains(&nal) => sps.push(nal),
+            Some(34) if !pps.contains(&nal) => pps.push(nal),
+            _ => {}
+        }
+    }
+}
+
+fn build_hvcc_from_chunks(csd0: &[u8], csd1: &[u8]) -> Result<Vec<u8>, MuxError> {
+    let mut vps: Vec<&[u8]> = Vec::new();
+    let mut sps: Vec<&[u8]> = Vec::new();
+    let mut pps: Vec<&[u8]> = Vec::new();
+    for chunk in [csd0, csd1] {
+        collect_hevc_parameter_sets(chunk, &mut vps, &mut sps, &mut pps);
+    }
+    let sps_nal = *sps.first().ok_or_else(|| {
+        MuxError::InvalidConfig("HEVC csd does not contain an SPS NAL unit".into())
+    })?;
+    if vps.is_empty() {
+        return Err(MuxError::InvalidConfig(
+            "HEVC csd does not contain a VPS NAL unit".into(),
+        ));
+    }
+    if pps.is_empty() {
+        return Err(MuxError::InvalidConfig(
+            "HEVC csd does not contain a PPS NAL unit".into(),
+        ));
+    }
+    let ptl = hevc_sps_ptl(sps_nal)?;
+
+    let array_count = [vps.as_slice(), sps.as_slice(), pps.as_slice()]
+        .iter()
+        .filter(|list| !list.is_empty())
+        .count();
+    let mut out = Vec::with_capacity(128);
+    out.push(1); // configurationVersion
+    out.push((ptl.profile_space << 6) | (ptl.tier_flag << 5) | ptl.profile_idc);
+    out.extend_from_slice(&ptl.compat_flags.to_be_bytes());
+    for shift in [40u32, 32, 24, 16, 8, 0] {
+        out.push(((ptl.constraint >> shift) & 0xff) as u8);
+    }
+    out.push(ptl.level_idc);
+    out.extend_from_slice(&[0xf0, 0x00, 0xfc, 0xfd, 0xf8, 0xf8, 0x00, 0x00]);
+    let temporal_layers = (ptl.max_sub_layers_minus1 + 1).min(7);
+    out.push(
+        (temporal_layers << 3) | ((u8::from(ptl.temporal_id_nested)) << 2) | 0x03, // lengthSizeMinusOne = 3
+    );
+    out.push(array_count as u8);
+    for (nal_type, list) in [(32u8, &vps), (33u8, &sps), (34u8, &pps)] {
+        if list.is_empty() {
+            continue;
+        }
+        out.push(0x80 | nal_type); // array_completeness = 1
+        push_u16(&mut out, list.len() as u16);
+        for nal in list {
+            push_u16(&mut out, nal.len() as u16);
+            out.extend_from_slice(nal);
+        }
+    }
+    Ok(out)
+}
+
+/// Normalizes codec specific data into the form stored in the sample entry.
+/// HEVC parameter sets in Annex B form are converted to an hvcC record.
+pub fn normalize_video_config(video: &VideoConfig) -> Result<VideoConfig, MuxError> {
+    let codec = VideoCodec::from_mime(&video.mime)?;
+    match codec {
+        VideoCodec::Avc => Ok(video.clone()),
+        VideoCodec::Hevc => {
+            if is_hvcc_record(&video.csd0) {
+                return Ok(video.clone());
+            }
+            let hvcc = build_hvcc_from_chunks(&video.csd0, &video.csd1)?;
+            Ok(VideoConfig {
+                mime: video.mime.clone(),
+                width: video.width,
+                height: video.height,
+                csd0: hvcc,
+                csd1: Vec::new(),
+            })
+        }
+    }
+}
+
 fn build_esds(asc: &[u8]) -> Vec<u8> {
     let mut decoder_config = Vec::with_capacity(13 + asc.len());
     decoder_config.push(0x40); // MPEG-4 audio
@@ -241,29 +531,18 @@ fn video_sample_entry(video: &VideoConfig) -> Result<Vec<u8>, MuxError> {
     if video.width == 0 || video.height == 0 {
         return Err(MuxError::InvalidConfig("video size is zero".into()));
     }
-    let codec = VideoCodec::from_mime(&video.mime)?;
+    let normalized = normalize_video_config(video)?;
+    let codec = VideoCodec::from_mime(&normalized.mime)?;
     let child = match codec {
-        VideoCodec::Hevc => {
-            if video.csd0.len() < 23 {
-                return Err(MuxError::InvalidConfig(
-                    "HEVC csd-0 must be an hvcC record".into(),
-                ));
-            }
-            if video.csd0.starts_with(&[0, 0, 0, 1]) || video.csd0.starts_with(&[0, 0, 1]) {
-                return Err(MuxError::InvalidConfig(
-                    "HEVC csd-0 is Annex B; expected hvcC".into(),
-                ));
-            }
-            bbox(b"hvcC", &video.csd0)
-        }
+        VideoCodec::Hevc => bbox(b"hvcC", &normalized.csd0),
         VideoCodec::Avc => {
-            let sps_list = split_annexb(&video.csd0);
+            let sps_list = split_annexb(&normalized.csd0);
             let sps = sps_list
                 .first()
                 .ok_or_else(|| MuxError::InvalidConfig("H.264 SPS missing".into()))?;
             let pps_owned: Vec<&[u8]>;
-            let pps = if !video.csd1.is_empty() {
-                pps_owned = split_annexb(&video.csd1);
+            let pps = if !normalized.csd1.is_empty() {
+                pps_owned = split_annexb(&normalized.csd1);
                 *pps_owned
                     .first()
                     .ok_or_else(|| MuxError::InvalidConfig("H.264 PPS missing".into()))?
@@ -580,6 +859,7 @@ impl<W: Write> FragmentWriter<W> {
         if data.is_empty() {
             return Ok(());
         }
+        let normalized = normalize_video_sample(data);
         let fragment = build_fragment(
             self.next_sequence,
             1,
@@ -590,7 +870,7 @@ impl<W: Write> FragmentWriter<W> {
             } else {
                 NON_SYNC_SAMPLE_FLAGS
             }),
-            data,
+            normalized.as_ref(),
         );
         self.next_sequence = self.next_sequence.wrapping_add(1);
         self.writer.write_all(&fragment)?;
@@ -881,11 +1161,112 @@ mod tests {
         assert!(matches!(err, MuxError::InvalidConfig(_)));
     }
 
+    fn hevc_annexb_param_sets() -> Vec<u8> {
+        // VPS (type 32), SPS (type 33) with a minimal profile_tier_level,
+        // and PPS (type 34), each with a 4 byte Annex B start code.
+        let mut data = Vec::new();
+        for nal in [
+            &[0x40u8, 0x01, 0x0c, 0x01, 0xff, 0xff, 0x01, 0x60][..],
+            &[
+                0x42, 0x01, 0x01, 0x01, 0x60, 0x00, 0x00, 0x03, 0x00, 0x90, 0x00, 0x00, 0x03, 0x00,
+                0x00, 0x03, 0x00, 0x5d, 0xac, 0x59,
+            ][..],
+            &[0x44, 0x01, 0xc1, 0x72, 0xb4, 0x62, 0x40][..],
+        ] {
+            data.extend_from_slice(&[0, 0, 0, 1]);
+            data.extend_from_slice(nal);
+        }
+        data
+    }
+
     #[test]
-    fn rejects_hevc_annexb_csd() {
+    fn converts_hevc_annexb_csd_to_hvcc_record() {
+        let mut video = sample_video_hevc();
+        video.csd0 = hevc_annexb_param_sets();
+        let normalized = normalize_video_config(&video).unwrap();
+        assert!(is_hvcc_record(&normalized.csd0));
+        assert!(normalized.csd1.is_empty());
+        let hvcc = &normalized.csd0;
+        assert_eq!(hvcc[0], 1);
+        assert_eq!(hvcc[1], 0x01); // Main profile, tier 0
+        assert_eq!(hvcc[12], 0x5d); // level_idc from SPS
+        assert_eq!(hvcc[21] & 0x03, 0x03); // 4 byte NAL lengths
+        assert_eq!(hvcc[22], 3); // VPS, SPS, PPS arrays
+        assert_eq!(hvcc[23], 0x80 | 32);
+        assert_eq!(u16::from_be_bytes([hvcc[24], hvcc[25]]), 1);
+        let vps_len = u16::from_be_bytes([hvcc[26], hvcc[27]]) as usize;
+        assert_eq!(
+            &hvcc[28..28 + vps_len],
+            &[0x40, 0x01, 0x0c, 0x01, 0xff, 0xff, 0x01, 0x60]
+        );
+
+        let init = build_init_segment(&video, None).unwrap();
+        let boxes = top_level_boxes(&init);
+        assert_eq!(boxes[0].0, *b"ftyp");
+        assert_eq!(boxes[1].0, *b"moov");
+        assert!(init.windows(4).any(|window| window == b"hvcC"));
+    }
+
+    #[test]
+    fn converts_hevc_length_prefixed_csd_to_hvcc_record() {
+        let mut video = sample_video_hevc();
+        let mut csd0 = Vec::new();
+        for nal in [
+            &[0x40u8, 0x01, 0x0c, 0x01, 0xff, 0xff, 0x01, 0x60][..],
+            &[
+                0x42, 0x01, 0x01, 0x01, 0x60, 0x00, 0x00, 0x03, 0x00, 0x90, 0x00, 0x00, 0x03, 0x00,
+                0x00, 0x03, 0x00, 0x5d, 0xac, 0x59,
+            ][..],
+        ] {
+            csd0.extend_from_slice(&(nal.len() as u32).to_be_bytes());
+            csd0.extend_from_slice(nal);
+        }
+        video.csd0 = csd0;
+        video.csd1 = {
+            let pps = [0x44u8, 0x01, 0xc1, 0x72, 0xb4, 0x62, 0x40];
+            let mut chunk = Vec::from((pps.len() as u32).to_be_bytes());
+            chunk.extend_from_slice(&pps);
+            chunk
+        };
+        let normalized = normalize_video_config(&video).unwrap();
+        assert!(is_hvcc_record(&normalized.csd0));
+        assert_eq!(normalized.csd0[22], 3);
+        assert!(normalized.csd1.is_empty());
+    }
+
+    #[test]
+    fn rejects_hevc_annexb_csd_without_parameter_sets() {
         let mut video = sample_video_hevc();
         video.csd0 = vec![0, 0, 0, 1, 0x40, 0x01, 0x0c];
         let err = build_init_segment(&video, None).unwrap_err();
         assert!(matches!(err, MuxError::InvalidConfig(_)));
+    }
+
+    #[test]
+    fn hevc_annexb_samples_become_length_prefixed() {
+        let data = [
+            0, 0, 0, 1, 0x26, 0x01, 0x11, 0x22, 0, 0, 1, 0x02, 0x01, 0x33,
+        ];
+        let normalized = normalize_video_sample(&data);
+        assert_eq!(
+            normalized.as_ref(),
+            &[0, 0, 0, 4, 0x26, 0x01, 0x11, 0x22, 0, 0, 0, 3, 0x02, 0x01, 0x33]
+        );
+        let already = [0, 0, 0, 4, 0x26, 0x01, 0x11, 0x22];
+        assert!(matches!(normalize_video_sample(&already), Cow::Borrowed(_)));
+    }
+
+    #[test]
+    fn hevc_writer_normalizes_annexb_samples_in_fragment() {
+        let mut video = sample_video_hevc();
+        video.csd0 = hevc_annexb_param_sets();
+        let mut writer = FragmentWriter::new(Vec::new(), &video, None).unwrap();
+        let sample = [0, 0, 0, 1, 0x26, 0x01, 0xaa, 0xbb];
+        writer.write_video(0, 16_667, true, &sample).unwrap();
+        let data = writer.into_inner();
+        let boxes = top_level_boxes(&data);
+        let mdat = boxes.iter().find(|b| b.0 == *b"mdat").unwrap();
+        let payload = &data[mdat.1 + 8..mdat.1 + mdat.2];
+        assert_eq!(payload, &[0, 0, 0, 4, 0x26, 0x01, 0xaa, 0xbb]);
     }
 }

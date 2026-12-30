@@ -8,7 +8,7 @@ FrameX records the screen through a `VirtualDisplay` that renders straight into 
 
 - **Zero-copy video path**: `MediaProjection` feeds a `VirtualDisplay` backed by the hardware encoder surface. Frame pixels are not copied through the CPU on the normal path.
 - **Variable frame rate**: presentation timestamps from the encoder are preserved, so a 90 fps or 120 fps game stays smooth instead of being forced into a fixed 60 fps grid. Fixed 60, 90, and 120 modes are available as pacing hints.
-- **Hardware codecs**: HEVC and H.264 with automatic fallback from HEVC to H.264 when the device rejects the first choice.
+- **Hardware codecs**: HEVC and H.264 with automatic fallback from HEVC to H.264 when the device rejects the first choice. HEVC codec configuration from MediaCodec is accepted in hvcC or Annex B form and normalized to hvcC before muxing.
 - **Adaptive bitrate**: encoder queue depth and thermal signals adjust the target bitrate while recording. Thermal throttling shows a warning badge and never stops the recording on its own.
 - **Instant replay**: a configurable 15, 30, or 60 second ring buffer in native memory saves the recent fragments to a separate MP4 while the main recording keeps running.
 - **Audio**: low-latency microphone capture through Oboe in C++, internal playback capture through the platform playback capture API, mixed in the Rust engine before AAC encoding.
@@ -77,13 +77,13 @@ The workflows can also be started manually from the Actions tab.
 
 1. The activity asks for microphone permission when a microphone source is enabled, then launches the system screen capture consent dialog.
 2. `RecordingService` starts as a foreground service, creates the projection, and initializes a native session with a JSON config.
-3. A hardware video encoder is configured in surface input mode. Its codec specific data is passed to the native session, which opens the fragmented MP4 header.
-4. A `VirtualDisplay` renders into the encoder surface. Encoded access units are submitted to Rust with their original timestamps and flags.
+3. A hardware video encoder is configured in surface input mode with realtime priority and an operating rate that matches the selected mode or, in Auto, the display capability capped at 120 fps. Its codec specific data is passed to the native session, which normalizes Annex B HEVC parameter sets to hvcC and opens the fragmented MP4 header.
+4. A `VirtualDisplay` renders into the encoder surface. Encoded access units are copied out, the encoder buffer is released, and the sample is submitted to Rust with its original timestamp and flags. The Rust muxer writes fragments on a dedicated worker thread, so disk I/O stays off the encoder callback path; Annex B samples are length-prefixed as they are written.
 5. Audio sources feed 48 kHz stereo PCM into the Rust mixer. The mixed audio is drained back to Kotlin, encoded to AAC, and submitted alongside video.
 6. Encoder queue depth and thermal status are reported to the controller, which can lower or raise the video bitrate without touching the timeline.
-7. On stop, the service drains pending samples, closes the muxer, and publishes the saved file path in the event log.
+7. On stop, the service drains pending samples, closes the muxer, and copies the temporary MP4 into public storage through MediaStore. The event log and saved file line show the public path, for example `Movies/FrameX/rec_20261230_120000.mp4`. If Movies is unavailable, `Download/FrameX` is tried in the downloads collection; the private temporary file is removed after the publish attempt and a storage error is shown if both collections fail.
 
-Instant replay snapshots the recent fragments from the ring buffer into a separate MP4. Saving a replay leaves the main recording untouched and reports the saved path through the callback and event list.
+Instant replay renders the recent fragments from the ring buffer into a private temporary MP4, publishes it to the same public folder, removes the temporary file, and then updates the event list and notification with the public path. Saving a replay leaves the main recording running.
 
 ## Permissions and limitations
 
@@ -91,12 +91,12 @@ Instant replay snapshots the recent fragments from the ring buffer into a separa
 - **Microphone**: optional. Recording works with internal audio only, microphone only, both, or neither.
 - **Internal audio**: playback capture only receives apps that permit capture, and the source must be enabled. Some apps and DRM-protected content will stay silent by design.
 - **Encoder support**: the available codecs depend on the device. FrameX falls back to H.264 when HEVC cannot be configured, and reports a clear error if no supported encoder can start.
-- **Storage**: recordings are written to the app specific movies directory, so no broad storage permission is needed on Android 10 and newer.
+- **Storage**: finished recordings and replays are copied to public `Movies/FrameX` with `Download/FrameX` as fallback using MediaStore, so no broad storage permission is needed on Android 10 and newer. While recording, the active file stays in app private storage; publishing requires free space for one public copy before the temporary file is removed.
 
 ## Tests
 
-- Rust unit tests cover config validation, frame pacing, the audio mixer, fragmented MP4 output, session state transitions, replay extraction, and the adaptive bitrate controller.
-- JVM unit tests cover duration and size formatting, stats parsing, settings locking, event log ordering, and theme mode persistence.
+- Rust unit tests cover config validation, frame pacing, the audio mixer, fragmented MP4 output, HEVC Annex B to hvcC conversion, Annex B sample normalization, session state transitions, replay extraction, and the adaptive bitrate controller.
+- JVM unit tests cover duration and size formatting, public media path formatting, stats parsing, settings locking, saved path reporting, event log ordering, and theme mode persistence.
 - Compose interaction tests run on Robolectric and click through the recorder screen: start, theme cycling, every setup chip, audio and replay toggles, stop, save replay, replay saved feedback, thermal warning while recording, error guidance, and dismiss.
 - Instrumented device tests are not part of the repository because recording behavior depends on hardware encoders and projection consent.
 

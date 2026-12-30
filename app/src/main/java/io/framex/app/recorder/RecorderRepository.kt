@@ -60,11 +60,12 @@ object RecorderRepository {
         }
     }
 
-    fun onRecordingStopped(finalStats: RecorderStats?) {
+    fun onRecordingStopped(finalStats: RecorderStats?, savedPath: String? = null) {
         _state.update { current ->
             current.copy(
                 phase = RecorderPhase.IDLE,
                 stats = finalStats ?: current.stats,
+                lastOutputName = savedPath ?: current.lastOutputName,
                 savingReplay = false,
             )
         }
@@ -102,9 +103,8 @@ object RecorderRepository {
     }
 
     fun onReplaySaved(path: String) {
-        val name = fileNameOf(path)
-        _state.update { it.copy(lastReplayName = name) }
-        addEvent(EventKind.REPLAY_SAVED, name)
+        _state.update { it.copy(lastReplayName = path) }
+        addEvent(EventKind.REPLAY_SAVED, path)
     }
 
     fun addEvent(kind: EventKind, detail: String) {
