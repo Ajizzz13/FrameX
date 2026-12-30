@@ -9,6 +9,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -151,7 +152,8 @@ class RecorderScreenTest {
         compose.onNodeWithText(context.getString(R.string.bitrate_cbr_manual_note))
             .performScrollTo()
             .assertIsDisplayed()
-        compose.onNodeWithText(context.getString(R.string.bitrate_option_auto))
+        compose.onAllNodesWithText(context.getString(R.string.bitrate_option_auto))
+            .onLast()
             .performScrollTo()
             .assertIsNotEnabled()
 
@@ -165,7 +167,11 @@ class RecorderScreenTest {
         assertEquals(24_500, RecorderRepository.state.value.settings.manualBitrateKbps)
 
         clickText("VBR")
-        clickText(context.getString(R.string.bitrate_option_auto))
+        compose.onAllNodesWithText(context.getString(R.string.bitrate_option_auto))
+            .onLast()
+            .performScrollTo()
+            .performClick()
+        compose.waitForIdle()
         assertTrue(RecorderRepository.state.value.settings.isBitrateAutoEffective)
 
         clickText(context.getString(R.string.mic_title))
