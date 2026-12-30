@@ -47,6 +47,19 @@ class ModelsTest {
     }
 
     @Test
+    fun refreshRateOptionsResolveAndAutoUsesDisplayPeak() {
+        assertEquals(RefreshRateOption.AUTO, RefreshRateOption.fromKey(null))
+        assertEquals(RefreshRateOption.AUTO, RefreshRateOption.fromKey("unknown"))
+        assertEquals(RefreshRateOption.HZ90, RefreshRateOption.fromKey("90"))
+        assertEquals(RefreshRateOption.HZ120, RefreshRateOption.fromKey("120"))
+        assertEquals(RefreshRateOption.HZ144, RefreshRateOption.fromKey("144"))
+        assertEquals(90f, resolveVirtualDisplayRefreshRate(RefreshRateOption.HZ90, 60f), 0f)
+        assertEquals(120f, resolveVirtualDisplayRefreshRate(RefreshRateOption.AUTO, 119.7f), 0f)
+        assertEquals(60f, resolveVirtualDisplayRefreshRate(RefreshRateOption.AUTO, 0f), 0f)
+        assertEquals(60f, resolveVirtualDisplayRefreshRate(RefreshRateOption.AUTO, Float.NaN), 0f)
+    }
+
+    @Test
     fun replaySecondsAreSanitizedToKnownChoices() {
         assertEquals(30, RecordingSettings(replaySeconds = 45).sanitized().replaySeconds)
         assertEquals(60, RecordingSettings(replaySeconds = 60).sanitized().replaySeconds)

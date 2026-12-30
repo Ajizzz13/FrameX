@@ -15,6 +15,7 @@ import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
+import android.hardware.display.VirtualDisplayConfig
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaCodecList
@@ -63,6 +64,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import org.lsposed.hiddenapibypass.HiddenApiBypass
 import java.io.File
 import java.util.Locale
 import java.util.concurrent.CountDownLatch
@@ -303,16 +305,7 @@ class RecordingService : Service() {
             }
             if (stopStarted.get()) return
             appliedBitrateKbps = settings.bitrateKbps
-            val display = projection.createVirtualDisplay(
-                "FrameX",
-                size.width,
-                size.height,
-                size.densityDpi,
-                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-                created.surface,
-                null,
-                null,
-            ) ?: throw RecordingFailure(getString(R.string.error_media_projection_unavailable))
+            val display = createVirtualDisplay(projection, size, created.surface)
             virtualDisplay = display
             acceptVideoSamples = true
             recordingStarted = true
@@ -344,6 +337,108 @@ class RecordingService : Service() {
                 ?: getString(R.string.error_unknown)
             Log.e(TAG, "startRecording failed: $detail", t)
             cleanupInternal(failureDetail = detail, duringStart = true)
+        }
+    }
+
+    private fun createVirtualDisplay(
+        projection: MediaProjection,
+        size: CaptureSize,
+        surface: Surface,
+    ): VirtualDisplay {
+        val desiredHz = resolveVirtualDisplayRefreshRate(
+            settings.refreshRate,
+            displayPeakRefreshRateHz(),
+        )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            try {
+                val builder = VirtualDisplayConfig.Builder(
+                    VIRTUAL_DISPLAY_NAME,
+                    size.width,
+                    size.height,
+                    size.densityDpi,
+                )
+                    .setFlags(DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR)
+                    .setSurface(surface)
+                    .setRequestedRefreshRate(desiredHz)
+                val configured = HiddenApiBypass.invoke(
+                    MediaProjection::class.java,
+                    projection,
+                    "createVirtualDisplay",
+                    builder,
+                    null,
+                    null,
+                ) as? VirtualDisplay
+                if (configured != null) {
+                    RecorderRepository.addEvent(
+                        EventKind.DISPLAY_REFRESH,
+                        getString(
+                            R.string.event_detail_refresh_applied,
+                            appliedRefreshRateHz(configured, desiredHz),
+                        ),
+                    )
+                    return configured
+                }
+                Log.w(TAG, "Configured VirtualDisplay returned null")
+            } catch (t: Throwable) {
+                Log.w(TAG, "Configured VirtualDisplay failed", t)
+            }
+            val fallback = createLegacyVirtualDisplay(projection, size, surface)
+            RecorderRepository.addEvent(
+                EventKind.DISPLAY_REFRESH,
+                getString(R.string.event_detail_refresh_fallback),
+            )
+            return fallback
+        }
+        val display = createLegacyVirtualDisplay(projection, size, surface)
+        if (!settings.refreshRate.isAuto) {
+            RecorderRepository.addEvent(
+                EventKind.DISPLAY_REFRESH,
+                getString(R.string.event_detail_refresh_legacy),
+            )
+        }
+        return display
+    }
+
+    @Suppress("DEPRECATION")
+    private fun createLegacyVirtualDisplay(
+        projection: MediaProjection,
+        size: CaptureSize,
+        surface: Surface,
+    ): VirtualDisplay = projection.createVirtualDisplay(
+        VIRTUAL_DISPLAY_NAME,
+        size.width,
+        size.height,
+        size.densityDpi,
+        DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+        surface,
+        null,
+        null,
+    ) ?: throw RecordingFailure(getString(R.string.error_media_projection_unavailable))
+
+    private fun appliedRefreshRateHz(display: VirtualDisplay, fallbackHz: Float): Int {
+        val actual = try {
+            display.display.refreshRate
+        } catch (_: Throwable) {
+            0f
+        }
+        val hz = if (actual > 0f) actual else fallbackHz
+        return hz.roundToInt().coerceAtLeast(1)
+    }
+
+    private fun displayPeakRefreshRateHz(): Float {
+        val display = getSystemService(DisplayManager::class.java)
+            ?.getDisplay(Display.DEFAULT_DISPLAY)
+            ?: return 0f
+        val peak = try {
+            display.supportedModes.maxOfOrNull { it.refreshRate } ?: 0f
+        } catch (_: Throwable) {
+            0f
+        }
+        if (peak > 0f) return peak
+        return try {
+            display.refreshRate
+        } catch (_: Throwable) {
+            0f
         }
     }
 
@@ -471,13 +566,7 @@ class RecordingService : Service() {
 
     private fun resolvedEncoderFrameRate(): Int {
         if (!settings.fps.isAuto) return settings.fps.hintFps
-        val display = getSystemService(DisplayManager::class.java)
-            ?.getDisplay(Display.DEFAULT_DISPLAY)
-        val peak = try {
-            display?.supportedModes?.maxOfOrNull { it.refreshRate } ?: 0f
-        } catch (_: Throwable) {
-            0f
-        }
+        val peak = displayPeakRefreshRateHz()
         if (peak <= 0f) return 60
         return peak.roundToInt().coerceIn(30, 120)
     }
@@ -1207,6 +1296,7 @@ class RecordingService : Service() {
 
     companion object {
         private const val TAG = "FrameXService"
+        private const val VIRTUAL_DISPLAY_NAME = "FrameX"
         private const val CHANNEL_ID = "framex_recording"
         private const val NOTIFICATION_ID = 1001
         private const val REPLAY_NOTIFICATION_ID = 1002
@@ -1219,6 +1309,7 @@ class RecordingService : Service() {
         private const val EXTRA_RESULT_DATA = "extra_result_data"
         private const val EXTRA_RESOLUTION = "extra_resolution"
         private const val EXTRA_FPS = "extra_fps"
+        private const val EXTRA_REFRESH_RATE = "extra_refresh_rate"
         private const val EXTRA_CODEC = "extra_codec"
         private const val EXTRA_BITRATE_MODE = "extra_bitrate_mode"
         private const val EXTRA_AUDIO_MIC = "extra_audio_mic"
@@ -1242,6 +1333,7 @@ class RecordingService : Service() {
             putExtra(EXTRA_RESULT_DATA, resultData)
             putExtra(EXTRA_RESOLUTION, settings.resolution.key)
             putExtra(EXTRA_FPS, settings.fps.key)
+            putExtra(EXTRA_REFRESH_RATE, settings.refreshRate.key)
             putExtra(EXTRA_CODEC, settings.codec.key)
             putExtra(EXTRA_BITRATE_MODE, settings.bitrateMode.key)
             putExtra(EXTRA_AUDIO_MIC, settings.audioMic)
@@ -1259,6 +1351,7 @@ class RecordingService : Service() {
         private fun settingsFrom(intent: Intent): RecordingSettings = RecordingSettings(
             resolution = ResolutionOption.fromKey(intent.getStringExtra(EXTRA_RESOLUTION)),
             fps = FpsOption.fromKey(intent.getStringExtra(EXTRA_FPS)),
+            refreshRate = RefreshRateOption.fromKey(intent.getStringExtra(EXTRA_REFRESH_RATE)),
             codec = CodecOption.fromKey(intent.getStringExtra(EXTRA_CODEC)),
             bitrateMode = BitrateModeOption.fromKey(intent.getStringExtra(EXTRA_BITRATE_MODE)),
             audioMic = intent.getBooleanExtra(EXTRA_AUDIO_MIC, true),

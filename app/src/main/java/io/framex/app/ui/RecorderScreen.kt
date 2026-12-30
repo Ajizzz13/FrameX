@@ -2,6 +2,7 @@
 
 package io.framex.app.ui
 
+import android.os.Build
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -64,6 +65,7 @@ import io.framex.app.recorder.RecorderRepository
 import io.framex.app.recorder.RecorderStats
 import io.framex.app.recorder.RecorderUiState
 import io.framex.app.recorder.RecordingSettings
+import io.framex.app.recorder.RefreshRateOption
 import io.framex.app.recorder.ResolutionOption
 import io.framex.app.recorder.formatBitrate
 import io.framex.app.recorder.formatBuffer
@@ -583,6 +585,31 @@ private fun SetupTile(state: RecorderUiState) {
                 },
                 onSelect = { option -> RecorderRepository.updateSettings { it.copy(fps = option) } },
             )
+            Column(verticalArrangement = Arrangement.spacedBy(Space.xs)) {
+                OptionChips(
+                    label = stringResource(R.string.refresh_rate_label),
+                    options = RefreshRateOption.entries,
+                    selected = settings.refreshRate,
+                    enabled = editable,
+                    optionText = { option ->
+                        if (option.isAuto) {
+                            stringResource(R.string.option_auto)
+                        } else {
+                            stringResource(R.string.refresh_value, option.label)
+                        }
+                    },
+                    onSelect = { option ->
+                        RecorderRepository.updateSettings { it.copy(refreshRate = option) }
+                    },
+                )
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                    Text(
+                        text = stringResource(R.string.refresh_rate_legacy_note),
+                        style = FrameXType.caption,
+                        color = colors.inkMuted,
+                    )
+                }
+            }
             OptionChips(
                 label = stringResource(R.string.codec_label),
                 options = CodecOption.entries,
@@ -891,6 +918,7 @@ private fun EventRow(event: RecorderEvent) {
     val colors = LocalFrameXColors.current
     val kindLabel = when (event.kind) {
         EventKind.ENCODER_SELECTED -> stringResource(R.string.event_kind_encoder)
+        EventKind.DISPLAY_REFRESH -> stringResource(R.string.event_kind_display)
         EventKind.RECORDING_STARTED -> stringResource(R.string.event_kind_recording_started)
         EventKind.RECORDING_STOPPED -> stringResource(R.string.event_kind_recording_stopped)
         EventKind.BITRATE_CHANGED -> stringResource(R.string.event_kind_bitrate)
@@ -933,6 +961,11 @@ private fun setupSummary(settings: RecordingSettings): String {
     } else {
         stringResource(R.string.fps_value, settings.fps.label)
     }
+    val refresh = if (settings.refreshRate.isAuto) {
+        stringResource(R.string.option_auto)
+    } else {
+        stringResource(R.string.refresh_value, settings.refreshRate.label)
+    }
     val codec = if (settings.codec == CodecOption.AUTO) {
         stringResource(R.string.option_auto)
     } else {
@@ -942,6 +975,7 @@ private fun setupSummary(settings: RecordingSettings): String {
         R.string.hero_setup_summary,
         resolution,
         fps,
+        refresh,
         codec,
         settings.bitrateMode.label,
     )

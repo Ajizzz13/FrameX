@@ -1,6 +1,7 @@
 package io.framex.app.recorder
 
 import org.json.JSONObject
+import kotlin.math.roundToInt
 
 enum class ResolutionOption(
     val key: String,
@@ -29,6 +30,34 @@ enum class FpsOption(val key: String, val label: String, val hintFps: Int) {
     }
 }
 
+enum class RefreshRateOption(
+    val key: String,
+    val label: String,
+    val fixedHz: Float?,
+) {
+    AUTO("auto", "Auto", null),
+    HZ60("60", "60", 60f),
+    HZ90("90", "90", 90f),
+    HZ120("120", "120", 120f),
+    HZ144("144", "144", 144f);
+
+    val isAuto: Boolean get() = this == AUTO
+
+    companion object {
+        fun fromKey(key: String?): RefreshRateOption =
+            entries.firstOrNull { it.key == key } ?: AUTO
+    }
+}
+
+fun resolveVirtualDisplayRefreshRate(
+    option: RefreshRateOption,
+    displayPeakHz: Float,
+): Float {
+    option.fixedHz?.let { return it }
+    if (!displayPeakHz.isFinite() || displayPeakHz <= 0f) return 60f
+    return displayPeakHz.roundToInt().coerceAtLeast(1).toFloat()
+}
+
 enum class CodecOption(val key: String, val label: String) {
     AUTO("auto", "Auto"),
     HEVC("hevc", "HEVC"),
@@ -53,6 +82,7 @@ val replayLengthChoices: List<Int> = listOf(15, 30, 60)
 data class RecordingSettings(
     val resolution: ResolutionOption = ResolutionOption.P1080,
     val fps: FpsOption = FpsOption.AUTO,
+    val refreshRate: RefreshRateOption = RefreshRateOption.AUTO,
     val codec: CodecOption = CodecOption.AUTO,
     val bitrateMode: BitrateModeOption = BitrateModeOption.VBR,
     val audioMic: Boolean = true,
@@ -175,6 +205,7 @@ object StatsParser {
 
 enum class EventKind {
     ENCODER_SELECTED,
+    DISPLAY_REFRESH,
     RECORDING_STARTED,
     RECORDING_STOPPED,
     BITRATE_CHANGED,
