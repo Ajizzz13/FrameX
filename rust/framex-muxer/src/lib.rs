@@ -689,7 +689,7 @@ mod tests {
         boxes
     }
 
-    fn find_child(parent: &[u8], kind: &[u8; 4]) -> Option<&[u8]> {
+    fn find_child<'a>(parent: &'a [u8], kind: &[u8; 4]) -> Option<&'a [u8]> {
         let mut pos = 0usize;
         while pos + 8 <= parent.len() {
             let size = u32::from_be_bytes(parent[pos..pos + 4].try_into().unwrap()) as usize;
