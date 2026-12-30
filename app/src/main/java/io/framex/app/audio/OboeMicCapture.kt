@@ -1,8 +1,12 @@
 package io.framex.app.audio
 
+import java.nio.ByteBuffer
+
 /** Receives interleaved 16-bit stereo PCM from the Oboe capture thread. */
 interface MicSink {
     fun onMicPcm(data: ByteArray, length: Int, ptsUs: Long)
+
+    fun onMicPcmDirect(buffer: ByteBuffer, length: Int, ptsUs: Long)
 }
 
 /**

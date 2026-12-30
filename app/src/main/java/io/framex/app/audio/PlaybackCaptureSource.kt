@@ -7,17 +7,18 @@ import android.media.AudioPlaybackCaptureConfiguration
 import android.media.AudioRecord
 import android.media.projection.MediaProjection
 import android.os.Process
+import java.nio.ByteBuffer
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.max
 
 /**
  * Captures internal app and game playback through the platform playback
- * capture API. Always delivers 48 kHz, 16-bit interleaved stereo PCM: devices
- * that only allow a mono capture stream are duplicated to both channels.
+ * capture API. Always delivers 48 kHz, 16-bit interleaved stereo PCM into a
+ * reusable DirectByteBuffer to avoid per-chunk heap allocations.
  */
 class PlaybackCaptureSource(
     private val projection: MediaProjection,
-    private val onPcm: (data: ByteArray, length: Int, ptsUs: Long) -> Unit,
+    private val onPcmDirect: (buffer: ByteBuffer, length: Int, ptsUs: Long) -> Unit,
 ) {
     private val running = AtomicBoolean(false)
 
@@ -123,10 +124,12 @@ class PlaybackCaptureSource(
 
     private fun readLoop(record: AudioRecord, stereo: Boolean) {
         runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO) }
-        val source = ByteArray(if (stereo) STEREO_CHUNK_BYTES else MONO_CHUNK_BYTES)
+        val readDirect = ByteBuffer.allocateDirect(if (stereo) STEREO_CHUNK_BYTES else MONO_CHUNK_BYTES)
+        val stereoOutDirect = if (stereo) readDirect else ByteBuffer.allocateDirect(STEREO_CHUNK_BYTES)
         try {
             while (running.get() && !Thread.currentThread().isInterrupted) {
-                val read = record.read(source, 0, source.size, AudioRecord.READ_BLOCKING)
+                readDirect.clear()
+                val read = record.read(readDirect, readDirect.capacity(), AudioRecord.READ_BLOCKING)
                 if (read <= 0) {
                     if (read == AudioRecord.ERROR_INVALID_OPERATION || read == AudioRecord.ERROR_BAD_VALUE ||
                         read == AudioRecord.ERROR_DEAD_OBJECT
@@ -135,26 +138,28 @@ class PlaybackCaptureSource(
                     }
                     continue
                 }
-                val ptsUs = System.nanoTime() / 1_000L
+                val nowUs = System.nanoTime() / 1_000L
                 if (stereo) {
-                    onPcm(if (read == source.size) source.copyOf() else source.copyOf(read), read, ptsUs)
+                    val frames = read / 4
+                    if (frames <= 0) continue
+                    val startPtsUs = (nowUs - frames.toLong() * 1_000_000L / SAMPLE_RATE).coerceAtLeast(1L)
+                    onPcmDirect(readDirect, read, startPtsUs)
                 } else {
                     val frames = read / 2
                     if (frames <= 0) continue
-                    val doubled = ByteArray(frames * 4)
+                    val startPtsUs = (nowUs - frames.toLong() * 1_000_000L / SAMPLE_RATE).coerceAtLeast(1L)
+                    stereoOutDirect.clear()
                     var src = 0
-                    var dst = 0
                     while (src + 1 < read) {
-                        val low = source[src]
-                        val high = source[src + 1]
-                        doubled[dst] = low
-                        doubled[dst + 1] = high
-                        doubled[dst + 2] = low
-                        doubled[dst + 3] = high
+                        val low = readDirect.get(src)
+                        val high = readDirect.get(src + 1)
+                        stereoOutDirect.put(low)
+                        stereoOutDirect.put(high)
+                        stereoOutDirect.put(low)
+                        stereoOutDirect.put(high)
                         src += 2
-                        dst += 4
                     }
-                    onPcm(doubled, doubled.size, ptsUs)
+                    onPcmDirect(stereoOutDirect, frames * 4, startPtsUs)
                 }
             }
         } catch (_: Throwable) {

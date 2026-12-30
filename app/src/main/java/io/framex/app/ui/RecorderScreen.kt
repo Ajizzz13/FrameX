@@ -46,6 +46,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.framex.app.R
 import io.framex.app.recorder.CodecOption
 import io.framex.app.recorder.EventKind
+import io.framex.app.recorder.OrientationOption
 import io.framex.app.recorder.RecorderEvent
 import io.framex.app.recorder.RecorderPhase
 import io.framex.app.recorder.RecorderRepository
@@ -555,6 +556,7 @@ private fun EventRow(event: RecorderEvent) {
     val kindLabel = when (event.kind) {
         EventKind.ENCODER_SELECTED -> stringResource(R.string.event_kind_encoder)
         EventKind.DISPLAY_REFRESH -> stringResource(R.string.event_kind_display)
+        EventKind.ORIENTATION_CHANGED -> stringResource(R.string.event_kind_orientation)
         EventKind.RECORDING_STARTED -> stringResource(R.string.event_kind_recording_started)
         EventKind.RECORDING_STOPPED -> stringResource(R.string.event_kind_recording_stopped)
         EventKind.BITRATE_CHANGED -> stringResource(R.string.event_kind_bitrate)
@@ -596,6 +598,11 @@ private fun setupSummary(settings: RecordingSettings): String {
     } else {
         settings.resolution.label
     }
+    val orientation = when (settings.orientation) {
+        OrientationOption.AUTO -> stringResource(R.string.option_auto)
+        OrientationOption.PORTRAIT -> stringResource(R.string.orientation_portrait)
+        OrientationOption.LANDSCAPE -> stringResource(R.string.orientation_landscape)
+    }
     val fps = if (settings.fps.isAuto) {
         stringResource(R.string.option_auto)
     } else {
@@ -614,6 +621,7 @@ private fun setupSummary(settings: RecordingSettings): String {
     return stringResource(
         R.string.hero_setup_summary,
         resolution,
+        orientation,
         fps,
         codec,
         settings.bitrateMode.label,

@@ -769,67 +769,137 @@ pub fn build_init_segment(
     Ok(out)
 }
 
-fn build_fragment(
+const MAX_VIDEO_BATCH_SAMPLES: usize = 64;
+const MAX_VIDEO_BATCH_SPAN_US: u64 = 1_500_000;
+const MAX_AUDIO_BATCH_SAMPLES: usize = 64;
+const MAX_AUDIO_BATCH_SPAN_TICKS: u64 = 96_000;
+
+struct QueuedSample {
+    duration: u32,
+    size: u32,
+    flags: Option<u32>,
+}
+
+struct TrackBatch {
+    samples: Vec<QueuedSample>,
+    payload: Vec<u8>,
+    first_dts: u64,
+    expected_next_dts: u64,
+}
+
+impl TrackBatch {
+    fn new(payload_cap: usize) -> Self {
+        Self {
+            samples: Vec::with_capacity(MAX_VIDEO_BATCH_SAMPLES),
+            payload: Vec::with_capacity(payload_cap),
+            first_dts: 0,
+            expected_next_dts: 0,
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.samples.is_empty()
+    }
+
+    fn clear(&mut self) {
+        self.samples.clear();
+        self.payload.clear();
+        self.first_dts = 0;
+        self.expected_next_dts = 0;
+    }
+}
+
+fn write_full_box_header(buf: &mut Vec<u8>, size: u32, kind: &[u8; 4], version: u8, flags: u32) {
+    push_u32(buf, size);
+    buf.extend_from_slice(kind);
+    push_u32(buf, ((version as u32) << 24) | (flags & 0x00ff_ffff));
+}
+
+fn write_batched_fragment<W: Write>(
+    writer: &mut W,
+    scratch_moof: &mut Vec<u8>,
     sequence: u32,
     track_id: u32,
-    decode_time: u64,
-    duration: u32,
-    sample_flags: Option<u32>,
-    data: &[u8],
-) -> Vec<u8> {
-    let trun_flags: u32 = if sample_flags.is_some() {
+    has_flags: bool,
+    batch: &TrackBatch,
+) -> Result<u64, MuxError> {
+    if batch.is_empty() {
+        return Ok(0);
+    }
+    let sample_count = batch.samples.len() as u32;
+    let entry_bytes = if has_flags { 12usize } else { 8usize };
+    let trun_flags: u32 = if has_flags {
         0x0000_0701 // data_offset | duration | size | sample_flags
     } else {
         0x0000_0301 // data_offset | duration | size
     };
 
-    let build = |data_offset: u32| -> Vec<u8> {
-        let mfhd = full_box(b"mfhd", 0, 0, &sequence.to_be_bytes());
+    let mfhd_size = 16u32;
+    let tfhd_size = 16u32;
+    let tfdt_size = 20u32;
+    let trun_size = 20u32 + sample_count * (entry_bytes as u32);
+    let traf_size = 8u32 + tfhd_size + tfdt_size + trun_size;
+    let moof_size = 8u32 + mfhd_size + traf_size;
+    let data_offset = moof_size + 8u32;
 
-        let tfhd = full_box(b"tfhd", 0, 0x0000_0200, &track_id.to_be_bytes());
-        let mut tfdt_payload = Vec::with_capacity(8);
-        push_u64(&mut tfdt_payload, decode_time);
-        let tfdt = full_box(b"tfdt", 1, 0, &tfdt_payload);
+    scratch_moof.clear();
+    scratch_moof.reserve((moof_size as usize) + 8);
 
-        let mut trun_payload = Vec::with_capacity(24);
-        push_u32(&mut trun_payload, 1); // sample_count
-        push_u32(&mut trun_payload, data_offset);
-        push_u32(&mut trun_payload, duration);
-        push_u32(&mut trun_payload, data.len() as u32);
-        if let Some(flags) = sample_flags {
-            push_u32(&mut trun_payload, flags);
+    // moof
+    push_u32(scratch_moof, moof_size);
+    scratch_moof.extend_from_slice(b"moof");
+
+    // mfhd
+    write_full_box_header(scratch_moof, mfhd_size, b"mfhd", 0, 0);
+    push_u32(scratch_moof, sequence);
+
+    // traf
+    push_u32(scratch_moof, traf_size);
+    scratch_moof.extend_from_slice(b"traf");
+
+    // tfhd (default-base-is-moof)
+    write_full_box_header(scratch_moof, tfhd_size, b"tfhd", 0, 0x0002_0000);
+    push_u32(scratch_moof, track_id);
+
+    // tfdt (version 1, 64-bit baseMediaDecodeTime)
+    write_full_box_header(scratch_moof, tfdt_size, b"tfdt", 1, 0);
+    push_u64(scratch_moof, batch.first_dts);
+
+    // trun
+    write_full_box_header(scratch_moof, trun_size, b"trun", 0, trun_flags);
+    push_u32(scratch_moof, sample_count);
+    push_u32(scratch_moof, data_offset);
+    for sample in &batch.samples {
+        push_u32(scratch_moof, sample.duration);
+        push_u32(scratch_moof, sample.size);
+        if has_flags {
+            push_u32(scratch_moof, sample.flags.unwrap_or(NON_SYNC_SAMPLE_FLAGS));
         }
-        let trun = full_box(b"trun", 0, trun_flags, &trun_payload);
+    }
 
-        let mut traf_payload = Vec::new();
-        traf_payload.extend_from_slice(&tfhd);
-        traf_payload.extend_from_slice(&tfdt);
-        traf_payload.extend_from_slice(&trun);
-        let traf = bbox(b"traf", &traf_payload);
+    // mdat header
+    let mdat_size = 8u32 + (batch.payload.len() as u32);
+    push_u32(scratch_moof, mdat_size);
+    scratch_moof.extend_from_slice(b"mdat");
 
-        let mut moof_payload = Vec::with_capacity(mfhd.len() + traf.len());
-        moof_payload.extend_from_slice(&mfhd);
-        moof_payload.extend_from_slice(&traf);
-        bbox(b"moof", &moof_payload)
-    };
+    debug_assert_eq!(scratch_moof.len(), data_offset as usize);
 
-    let probe = build(0);
-    let data_offset = (probe.len() + 8) as u32;
-    let mut moof = build(data_offset);
-    moof.reserve(8 + data.len());
-    push_u32(&mut moof, (8 + data.len()) as u32);
-    moof.extend_from_slice(b"mdat");
-    moof.extend_from_slice(data);
-    moof
+    writer.write_all(scratch_moof)?;
+    writer.write_all(&batch.payload)?;
+    Ok((scratch_moof.len() + batch.payload.len()) as u64)
 }
 
-/// Streaming fragmented MP4 writer. One fragment is emitted per sample.
+/// Streaming fragmented MP4 writer that batches contiguous samples per GOP /
+/// time window to minimize moof/mdat overhead while keeping decode timestamps exact.
 pub struct FragmentWriter<W: Write> {
     writer: W,
     audio: bool,
     audio_timescale: u32,
     next_sequence: u32,
     bytes_written: u64,
+    video_batch: TrackBatch,
+    audio_batch: TrackBatch,
+    scratch_moof: Vec<u8>,
 }
 
 impl<W: Write> FragmentWriter<W> {
@@ -846,7 +916,52 @@ impl<W: Write> FragmentWriter<W> {
             audio_timescale: audio.map(|cfg| cfg.sample_rate).unwrap_or(48_000),
             next_sequence: 1,
             bytes_written: init.len() as u64,
+            video_batch: TrackBatch::new(256 * 1024),
+            audio_batch: TrackBatch::new(32 * 1024),
+            scratch_moof: Vec::with_capacity(2048),
         })
+    }
+
+    fn flush_video_batch(&mut self) -> Result<(), MuxError> {
+        if self.video_batch.is_empty() {
+            return Ok(());
+        }
+        let written = write_batched_fragment(
+            &mut self.writer,
+            &mut self.scratch_moof,
+            self.next_sequence,
+            1,
+            true,
+            &self.video_batch,
+        )?;
+        self.next_sequence = self.next_sequence.wrapping_add(1);
+        self.bytes_written += written;
+        self.video_batch.clear();
+        Ok(())
+    }
+
+    fn flush_audio_batch(&mut self) -> Result<(), MuxError> {
+        if self.audio_batch.is_empty() {
+            return Ok(());
+        }
+        let written = write_batched_fragment(
+            &mut self.writer,
+            &mut self.scratch_moof,
+            self.next_sequence,
+            2,
+            false,
+            &self.audio_batch,
+        )?;
+        self.next_sequence = self.next_sequence.wrapping_add(1);
+        self.bytes_written += written;
+        self.audio_batch.clear();
+        Ok(())
+    }
+
+    fn flush_batches(&mut self) -> Result<(), MuxError> {
+        self.flush_video_batch()?;
+        self.flush_audio_batch()?;
+        Ok(())
     }
 
     pub fn write_video(
@@ -860,21 +975,34 @@ impl<W: Write> FragmentWriter<W> {
             return Ok(());
         }
         let normalized = normalize_video_sample(data);
-        let fragment = build_fragment(
-            self.next_sequence,
-            1,
-            pts_us.max(0) as u64,
-            duration_us.max(1),
-            Some(if is_sync {
+        let sample_bytes = normalized.as_ref();
+        let dts = pts_us.max(0) as u64;
+        let dur = duration_us.max(1);
+
+        if !self.video_batch.is_empty() {
+            let need_flush = is_sync
+                || self.video_batch.samples.len() >= MAX_VIDEO_BATCH_SAMPLES
+                || dts != self.video_batch.expected_next_dts
+                || dts.saturating_sub(self.video_batch.first_dts) >= MAX_VIDEO_BATCH_SPAN_US;
+            if need_flush {
+                self.flush_video_batch()?;
+            }
+        }
+
+        if self.video_batch.is_empty() {
+            self.video_batch.first_dts = dts;
+        }
+        self.video_batch.payload.extend_from_slice(sample_bytes);
+        self.video_batch.samples.push(QueuedSample {
+            duration: dur,
+            size: sample_bytes.len() as u32,
+            flags: Some(if is_sync {
                 SYNC_SAMPLE_FLAGS
             } else {
                 NON_SYNC_SAMPLE_FLAGS
             }),
-            normalized.as_ref(),
-        );
-        self.next_sequence = self.next_sequence.wrapping_add(1);
-        self.writer.write_all(&fragment)?;
-        self.bytes_written += fragment.len() as u64;
+        });
+        self.video_batch.expected_next_dts = dts + dur as u64;
         Ok(())
     }
 
@@ -890,18 +1018,29 @@ impl<W: Write> FragmentWriter<W> {
             return Ok(());
         }
         let base = pts_us.max(0) as u128;
-        let ticks = (base * self.audio_timescale as u128 + 500_000) / 1_000_000;
-        let fragment = build_fragment(
-            self.next_sequence,
-            2,
-            ticks as u64,
-            sample_count.max(1),
-            None,
-            data,
-        );
-        self.next_sequence = self.next_sequence.wrapping_add(1);
-        self.writer.write_all(&fragment)?;
-        self.bytes_written += fragment.len() as u64;
+        let ticks = ((base * self.audio_timescale as u128 + 500_000) / 1_000_000) as u64;
+        let dur = sample_count.max(1);
+
+        if !self.audio_batch.is_empty() {
+            let need_flush = self.audio_batch.samples.len() >= MAX_AUDIO_BATCH_SAMPLES
+                || ticks.abs_diff(self.audio_batch.expected_next_dts) > 2
+                || ticks.saturating_sub(self.audio_batch.first_dts) >= MAX_AUDIO_BATCH_SPAN_TICKS;
+            if need_flush {
+                self.flush_audio_batch()?;
+            }
+        }
+
+        if self.audio_batch.is_empty() {
+            self.audio_batch.first_dts = ticks;
+            self.audio_batch.expected_next_dts = ticks;
+        }
+        self.audio_batch.payload.extend_from_slice(data);
+        self.audio_batch.samples.push(QueuedSample {
+            duration: dur,
+            size: data.len() as u32,
+            flags: None,
+        });
+        self.audio_batch.expected_next_dts += dur as u64;
         Ok(())
     }
 
@@ -910,11 +1049,13 @@ impl<W: Write> FragmentWriter<W> {
     }
 
     pub fn flush(&mut self) -> Result<(), MuxError> {
+        self.flush_batches()?;
         self.writer.flush()?;
         Ok(())
     }
 
-    pub fn into_inner(self) -> W {
+    pub fn into_inner(mut self) -> W {
+        let _ = self.flush_batches();
         self.writer
     }
 }
@@ -1059,11 +1200,12 @@ mod tests {
         assert_eq!(boxes[0].0, *b"ftyp");
         assert_eq!(boxes[1].0, *b"moov");
         let fragments: Vec<_> = boxes.iter().filter(|b| b.0 == *b"moof").collect();
-        assert_eq!(fragments.len(), pts.len());
+        // Contiguous GOP frames batch into a single fragment.
+        assert_eq!(fragments.len(), 1);
 
         let mut decoded_times = Vec::new();
         let mut durations = Vec::new();
-        for (idx, (_, pos, _)) in fragments.iter().enumerate() {
+        for (_, pos, _) in &fragments {
             let moof = &data[*pos..];
             let moof_size = u32::from_be_bytes(moof[0..4].try_into().unwrap()) as usize;
             let moof_payload = &moof[8..moof_size];
@@ -1080,8 +1222,6 @@ mod tests {
             let traf = traf_payload.unwrap();
             let mut tpos = 0usize;
             let mut tfdt_value = 0u64;
-            let mut trun_duration = 0u32;
-            let mut trun_offset = 0u32;
             while tpos + 8 <= traf.len() {
                 let size = u32::from_be_bytes(traf[tpos..tpos + 4].try_into().unwrap()) as usize;
                 let kind = &traf[tpos + 4..tpos + 8];
@@ -1089,15 +1229,20 @@ mod tests {
                 if kind == b"tfdt" {
                     tfdt_value = u64::from_be_bytes(body[4..12].try_into().unwrap());
                 } else if kind == b"trun" {
-                    trun_offset = u32::from_be_bytes(body[8..12].try_into().unwrap());
-                    trun_duration = u32::from_be_bytes(body[12..16].try_into().unwrap());
+                    let count = u32::from_be_bytes(body[4..8].try_into().unwrap()) as usize;
+                    let trun_offset = u32::from_be_bytes(body[8..12].try_into().unwrap());
+                    assert_eq!(trun_offset as usize, moof_size + 8);
+                    let mut cursor = tfdt_value;
+                    for entry in 0..count {
+                        let base = 12 + entry * 12;
+                        let dur = u32::from_be_bytes(body[base..base + 4].try_into().unwrap());
+                        decoded_times.push(cursor);
+                        durations.push(dur);
+                        cursor += dur as u64;
+                    }
                 }
                 tpos += size;
             }
-            assert_eq!(tfdt_value, pts[idx] as u64);
-            durations.push(trun_duration);
-            decoded_times.push(tfdt_value);
-            assert_eq!(trun_offset as usize, moof_size + 8);
         }
         assert_eq!(decoded_times, vec![0, 8_333, 16_667, 25_000, 41_667]);
         assert_eq!(durations, vec![8_333, 8_334, 8_333, 16_667, 16_667]);

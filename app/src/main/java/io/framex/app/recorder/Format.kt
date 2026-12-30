@@ -54,8 +54,14 @@ fun formatFileTimestamp(epochMs: Long, timeZone: TimeZone = TimeZone.getDefault(
     return formatter.format(Date(epochMs))
 }
 
-fun recordingFileName(epochMs: Long, timeZone: TimeZone = TimeZone.getDefault()): String =
-    "rec_${formatFileTimestamp(epochMs, timeZone)}.mp4"
+fun recordingFileName(
+    epochMs: Long,
+    timeZone: TimeZone = TimeZone.getDefault(),
+    partIndex: Int = 1,
+): String {
+    val stamp = formatFileTimestamp(epochMs, timeZone)
+    return if (partIndex <= 1) "rec_${stamp}.mp4" else "rec_${stamp}_p${partIndex}.mp4"
+}
 
 fun replayFileName(epochMs: Long, timeZone: TimeZone = TimeZone.getDefault()): String =
     "replay_${formatFileTimestamp(epochMs, timeZone)}.mp4"

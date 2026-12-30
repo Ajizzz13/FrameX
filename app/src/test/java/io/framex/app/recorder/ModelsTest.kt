@@ -147,4 +147,58 @@ class ModelsTest {
         assertEquals(0, json.getInt("bitrate_kbps"))
         assertEquals(8_000, settings.bitrateKbps)
     }
+
+    @Test
+    fun orientationDefaultsToAutoAndResolvesCaptureDimensionsForRotation() {
+        val defaults = RecordingSettings()
+        assertEquals(OrientationOption.AUTO, defaults.orientation)
+        assertTrue(defaults.orientation.isAuto)
+        assertEquals(OrientationOption.PORTRAIT, OrientationOption.fromKey("portrait"))
+        assertEquals(OrientationOption.LANDSCAPE, OrientationOption.fromKey("landscape"))
+        assertEquals(OrientationOption.AUTO, OrientationOption.fromKey("unknown"))
+
+        val autoPortrait = resolveCaptureDimensions(
+            displayWidth = 1080,
+            displayHeight = 2400,
+            displayDensityDpi = 420,
+            resolution = ResolutionOption.P1080,
+            orientation = OrientationOption.AUTO,
+            displayIsLandscape = false,
+        )
+        assertEquals(864, autoPortrait.width)
+        assertEquals(1920, autoPortrait.height)
+
+        val autoLandscape = resolveCaptureDimensions(
+            displayWidth = 1080,
+            displayHeight = 2400,
+            displayDensityDpi = 420,
+            resolution = ResolutionOption.P1080,
+            orientation = OrientationOption.AUTO,
+            displayIsLandscape = true,
+        )
+        assertEquals(1920, autoLandscape.width)
+        assertEquals(864, autoLandscape.height)
+
+        val lockedLandscapeOnPortraitDisplay = resolveCaptureDimensions(
+            displayWidth = 1080,
+            displayHeight = 2400,
+            displayDensityDpi = 420,
+            resolution = ResolutionOption.P720,
+            orientation = OrientationOption.LANDSCAPE,
+            displayIsLandscape = false,
+        )
+        assertEquals(1280, lockedLandscapeOnPortraitDisplay.width)
+        assertEquals(576, lockedLandscapeOnPortraitDisplay.height)
+
+        val lockedPortraitOnLandscapeDisplay = resolveCaptureDimensions(
+            displayWidth = 2400,
+            displayHeight = 1080,
+            displayDensityDpi = 420,
+            resolution = ResolutionOption.NATIVE,
+            orientation = OrientationOption.PORTRAIT,
+            displayIsLandscape = true,
+        )
+        assertEquals(1080, lockedPortraitOnLandscapeDisplay.width)
+        assertEquals(2400, lockedPortraitOnLandscapeDisplay.height)
+    }
 }

@@ -19,6 +19,7 @@ import io.framex.app.R
 import io.framex.app.recorder.BitrateModeOption
 import io.framex.app.recorder.CodecOption
 import io.framex.app.recorder.FpsOption
+import io.framex.app.recorder.OrientationOption
 import io.framex.app.recorder.RecorderPhase
 import io.framex.app.recorder.RecorderRepository
 import io.framex.app.recorder.RecorderStats
@@ -94,6 +95,7 @@ class RecorderScreenTest {
     fun idleScreenDrivesStartThemeAndSettingsControlsIncludingManualBitrate() {
         setScreen(ThemeMode.LIGHT)
 
+        compose.onNodeWithText("1080p, Auto, Auto, Auto, VBR, Auto").assertIsDisplayed()
         compose.onNodeWithText(context.getString(R.string.button_start)).performClick()
         assertEquals(1, startClicks)
 
@@ -107,6 +109,12 @@ class RecorderScreenTest {
 
         clickText("720p")
         assertEquals(ResolutionOption.P720, RecorderRepository.state.value.settings.resolution)
+
+        clickText(context.getString(R.string.orientation_portrait))
+        assertEquals(OrientationOption.PORTRAIT, RecorderRepository.state.value.settings.orientation)
+
+        clickText(context.getString(R.string.orientation_landscape))
+        assertEquals(OrientationOption.LANDSCAPE, RecorderRepository.state.value.settings.orientation)
 
         clickText("60 fps")
         assertEquals(FpsOption.F60, RecorderRepository.state.value.settings.fps)

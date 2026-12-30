@@ -475,8 +475,27 @@ impl Session {
     /// Submits one encoded video access unit. Returns true when the sample was
     /// kept (or dropped by Fixed pacing is false).
     pub fn submit_video(&mut self, data: Vec<u8>, pts_us: i64, flags: i32) -> bool {
+        self.submit_video_inner(Some(data), &[], pts_us, flags)
+    }
+
+    /// Slice entry point for zero-copy DirectByteBuffer callers.
+    pub fn submit_video_slice(&mut self, data: &[u8], pts_us: i64, flags: i32) -> bool {
+        self.submit_video_inner(None, data, pts_us, flags)
+    }
+
+    fn submit_video_inner(
+        &mut self,
+        owned: Option<Vec<u8>>,
+        slice: &[u8],
+        pts_us: i64,
+        flags: i32,
+    ) -> bool {
         self.check_mux_error();
-        if self.state != SessionState::Recording || data.is_empty() {
+        let data_ref: &[u8] = match owned.as_deref() {
+            Some(vec) => vec,
+            None => slice,
+        };
+        if self.state != SessionState::Recording || data_ref.is_empty() {
             return false;
         }
         let is_keyframe = (flags & 1) != 0;
@@ -484,16 +503,24 @@ impl Session {
             return false;
         }
 
-        let offset = *self.video_pts_offset_us.get_or_insert(pts_us);
+        let offset = match self.video_pts_offset_us {
+            Some(existing) => existing,
+            None => {
+                self.video_pts_offset_us = Some(pts_us);
+                self.mixer.set_origin_pts_us(pts_us);
+                pts_us
+            }
+        };
         let normalized_pts = (pts_us - offset).max(0);
 
         if let Some(ring) = self.ring.as_mut() {
-            ring.push(&StoredSample::video(
-                normalized_pts,
-                is_keyframe,
-                data.clone(),
-            ));
+            ring.push_raw(TrackKind::Video, normalized_pts, 0, is_keyframe, data_ref);
         }
+
+        let owned_data = match owned {
+            Some(vec) => vec,
+            None => slice.to_vec(),
+        };
 
         if let Some(prev) = self.prev_video.take() {
             let delta = normalized_pts - prev.pts_us;
@@ -514,7 +541,7 @@ impl Session {
         self.prev_video = Some(PendingVideo {
             pts_us: normalized_pts,
             is_keyframe,
-            data,
+            data: owned_data,
         });
         self.state == SessionState::Recording
     }
@@ -522,8 +549,28 @@ impl Session {
     /// Submits one encoded AAC access unit with presentation time in
     /// microseconds from the start of the recording.
     pub fn submit_audio(&mut self, data: Vec<u8>, pts_us: i64, sample_count: u32) -> bool {
+        self.submit_audio_inner(Some(data), &[], pts_us, sample_count)
+    }
+
+    /// Slice entry point for zero-copy DirectByteBuffer callers.
+    pub fn submit_audio_slice(&mut self, data: &[u8], pts_us: i64, sample_count: u32) -> bool {
+        self.submit_audio_inner(None, data, pts_us, sample_count)
+    }
+
+    fn submit_audio_inner(
+        &mut self,
+        owned: Option<Vec<u8>>,
+        slice: &[u8],
+        pts_us: i64,
+        sample_count: u32,
+    ) -> bool {
         self.check_mux_error();
-        if self.state != SessionState::Recording || data.is_empty() || !self.config.audio_enabled {
+        let data_ref: &[u8] = match owned.as_deref() {
+            Some(vec) => vec,
+            None => slice,
+        };
+        if self.state != SessionState::Recording || data_ref.is_empty() || !self.config.audio_enabled
+        {
             return false;
         }
         let pts = pts_us.max(0);
@@ -533,28 +580,37 @@ impl Session {
             sample_count
         };
         if let Some(ring) = self.ring.as_mut() {
-            ring.push(&StoredSample::audio(pts, count, data.clone()));
+            ring.push_raw(TrackKind::Audio, pts, count, true, data_ref);
         }
+        let owned_data = match owned {
+            Some(vec) => vec,
+            None => slice.to_vec(),
+        };
         let sample = MuxSample::Audio {
             pts_us: pts,
             sample_count: count,
-            data,
+            data: owned_data,
         };
         self.queue_or_write_mux(sample);
         self.state == SessionState::Recording
     }
 
     /// Receives raw PCM from the microphone (Oboe) or internal playback
-    /// capture. PCM timestamps are implied by the capture stream order.
-    pub fn on_audio_pcm(&mut self, data: &[u8], _pts_us: i64, is_mic: bool) {
+    /// capture with monotonic timestamp (`pts_us`).
+    pub fn on_audio_pcm(&mut self, data: &[u8], pts_us: i64, is_mic: bool) {
         if self.state != SessionState::Recording {
             return;
         }
-        self.mixer.push(is_mic, data);
+        let monotonic_pts = if pts_us > 0 { Some(pts_us) } else { None };
+        self.mixer.push_with_pts(is_mic, data, monotonic_pts);
     }
 
     pub fn drain_audio(&mut self, max_samples: usize) -> Vec<i16> {
         self.mixer.drain_mixed(max_samples)
+    }
+
+    pub fn drain_audio_into(&mut self, max_samples: usize, out: &mut Vec<i16>) {
+        self.mixer.drain_mixed_into(max_samples, out);
     }
 
     /// Drops audio from this recording when the AAC encoder or all capture
@@ -882,6 +938,38 @@ mod tests {
         kinds
     }
 
+    fn total_trun_samples(data: &[u8]) -> usize {
+        let mut total = 0usize;
+        let mut pos = 0usize;
+        while pos + 8 <= data.len() {
+            let size = u32::from_be_bytes(data[pos..pos + 4].try_into().unwrap()) as usize;
+            if &data[pos + 4..pos + 8] == b"moof" {
+                let moof = &data[pos + 8..pos + size];
+                let mut m = 0usize;
+                while m + 8 <= moof.len() {
+                    let msize = u32::from_be_bytes(moof[m..m + 4].try_into().unwrap()) as usize;
+                    if &moof[m + 4..m + 8] == b"traf" {
+                        let traf = &moof[m + 8..m + msize];
+                        let mut t = 0usize;
+                        while t + 8 <= traf.len() {
+                            let tsize =
+                                u32::from_be_bytes(traf[t..t + 4].try_into().unwrap()) as usize;
+                            if &traf[t + 4..t + 8] == b"trun" {
+                                total += u32::from_be_bytes(
+                                    traf[t + 12..t + 16].try_into().unwrap(),
+                                ) as usize;
+                            }
+                            t += tsize;
+                        }
+                    }
+                    m += msize;
+                }
+            }
+            pos += size;
+        }
+        total
+    }
+
     fn sps() -> Vec<u8> {
         vec![0x67, 0x64, 0x00, 0x1f, 0xac, 0xd9]
     }
@@ -922,8 +1010,8 @@ mod tests {
         let first_moof = kinds.iter().position(|k| k == b"moof").unwrap();
         assert!(first_moof > 1);
         assert!(!kinds[..first_moof].contains(b"mdat"));
-        assert_eq!(kinds.iter().filter(|k| *k == b"moof").count(), 5);
-        assert_eq!(kinds.iter().filter(|k| *k == b"mdat").count(), 5);
+        assert!(kinds.iter().filter(|k| *k == b"moof").count() >= 1);
+        assert_eq!(total_trun_samples(&bytes), 5);
 
         let stats = session.get_stats(now);
         assert_eq!(stats.state, "stopped");
@@ -949,7 +1037,8 @@ mod tests {
         let replay_kinds = top_level_kinds(&replay_bytes);
         assert_eq!(replay_kinds[0], *b"ftyp");
         assert_eq!(replay_kinds[1], *b"moov");
-        assert_eq!(replay_kinds.iter().filter(|k| *k == b"moof").count(), 5);
+        assert!(replay_kinds.iter().filter(|k| *k == b"moof").count() >= 1);
+        assert_eq!(total_trun_samples(&replay_bytes), 5);
         // Replay starts at timestamp zero instead of the original PTS offset.
         let first_moof_pos = replay_bytes
             .windows(8)
@@ -999,13 +1088,7 @@ mod tests {
         session.finish(1_000).unwrap();
 
         let bytes = fs::read(session.output_file()).unwrap();
-        assert_eq!(
-            top_level_kinds(&bytes)
-                .iter()
-                .filter(|k| *k == b"moof")
-                .count(),
-            kept
-        );
+        assert_eq!(total_trun_samples(&bytes), kept);
     }
 
     #[test]
@@ -1071,7 +1154,7 @@ mod tests {
         assert_eq!(kinds[1], *b"moov");
         assert!(bytes.windows(4).any(|window| window == b"mp4a"));
         assert!(bytes.windows(4).any(|window| window == b"avc1"));
-        assert_eq!(kinds.iter().filter(|k| *k == b"moof").count(), 6);
+        assert_eq!(total_trun_samples(&bytes), 6);
 
         let replay_path = dir.file("av_replay.mp4");
         let summary = session.save_replay(&replay_path).unwrap();
@@ -1080,7 +1163,7 @@ mod tests {
         let replay_kinds = top_level_kinds(&replay_bytes);
         assert_eq!(replay_kinds[0], *b"ftyp");
         assert_eq!(replay_kinds[1], *b"moov");
-        assert_eq!(replay_kinds.iter().filter(|k| *k == b"moof").count(), 6);
+        assert_eq!(total_trun_samples(&replay_bytes), 6);
         assert!(replay_bytes.windows(4).any(|window| window == b"mp4a"));
         assert!(summary.size_bytes > 100);
     }
@@ -1110,14 +1193,8 @@ mod tests {
         let bytes = fs::read(session.output_file()).unwrap();
         assert!(bytes.windows(4).any(|window| window == b"avc1"));
         assert!(!bytes.windows(4).any(|window| window == b"mp4a"));
-        // Two video fragments plus the audio fragment was skipped.
-        assert_eq!(
-            top_level_kinds(&bytes)
-                .iter()
-                .filter(|k| *k == b"moof")
-                .count(),
-            3
-        );
+        // Three video samples plus the audio sample was skipped.
+        assert_eq!(total_trun_samples(&bytes), 3);
 
         // Replay is disabled, so saving returns an error without touching the file.
         assert!(session.save_replay(&dir.file("nope.mp4")).is_err());
@@ -1157,7 +1234,8 @@ mod tests {
         assert_eq!(boxes[0], *b"ftyp");
         assert_eq!(boxes[1], *b"moov");
         assert!(bytes.windows(4).any(|window| window == b"hvcC"));
-        assert_eq!(boxes.iter().filter(|kind| *kind == b"moof").count(), 2);
+        assert_eq!(boxes.iter().filter(|kind| *kind == b"moof").count(), 1);
+        assert_eq!(total_trun_samples(&bytes), 2);
         let first_mdat = bytes
             .windows(4)
             .position(|window| window == b"mdat")

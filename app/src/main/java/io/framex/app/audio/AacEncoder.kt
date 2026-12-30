@@ -3,21 +3,24 @@ package io.framex.app.audio
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaFormat
+import java.nio.ByteBuffer
 
 /**
  * Feeds interleaved 16-bit stereo PCM at 48 kHz into a platform AAC-LC
- * encoder. Call [queuePcm] and [stop] from a single pump thread; the encoder
+ * encoder using reusable direct buffers to minimize GC churn.
+ * Call [queuePcmDirect] and [stop] from a single pump thread; the encoder
  * buffers partial frames between calls. [onConfig] receives the
  * AudioSpecificConfig once, [onFrame] receives each raw AAC access unit.
  */
 class AacEncoder(
     private val onConfig: (ByteArray) -> Unit,
-    private val onFrame: (data: ByteArray, ptsUs: Long, sampleCount: Int) -> Unit,
+    private val onFrame: (buffer: ByteBuffer, length: Int, ptsUs: Long, sampleCount: Int) -> Unit,
 ) {
     private val lock = Any()
     private var codec: MediaCodec? = null
-    private var pending = ByteArray(FRAME_BYTES * 2)
+    private var pending = ByteArray(FRAME_BYTES * 4)
     private var pendingSize = 0
+    private var outputDirect = ByteBuffer.allocateDirect(MAX_OUTPUT_BUFFER_BYTES)
     private var framesFed = 0L
     private var configEmitted = false
     private var started = false
@@ -48,8 +51,25 @@ class AacEncoder(
     }
 
     /**
+     * Buffers PCM bytes from a direct [ByteBuffer] and passes complete
+     * 1024-sample frames to the encoder.
+     */
+    fun queuePcmDirect(buffer: ByteBuffer, length: Int): Boolean = synchronized(lock) {
+        if (!started) return false
+        if (length <= 0) return true
+        try {
+            appendDirectLocked(buffer, length)
+            feedInputLocked()
+            drainOutputLocked()
+            true
+        } catch (_: Throwable) {
+            releaseLocked()
+            false
+        }
+    }
+
+    /**
      * Buffers PCM bytes and passes complete 1024-sample frames to the encoder.
-     * Returns false when the encoder failed; the caller should disable audio.
      */
     fun queuePcm(data: ByteArray): Boolean = synchronized(lock) {
         if (!started) return false
@@ -69,13 +89,27 @@ class AacEncoder(
         releaseLocked()
     }
 
-    private fun appendLocked(data: ByteArray) {
-        val needed = pendingSize + data.size
+    private fun ensurePendingCapacity(needed: Int) {
         if (needed > pending.size) {
             var newSize = pending.size
             while (newSize < needed) newSize *= 2
             pending = pending.copyOf(newSize)
         }
+    }
+
+    private fun appendDirectLocked(buffer: ByteBuffer, length: Int) {
+        val needed = pendingSize + length
+        ensurePendingCapacity(needed)
+        val duplicate = buffer.duplicate()
+        duplicate.position(0)
+        duplicate.limit(length)
+        duplicate.get(pending, pendingSize, length)
+        pendingSize = needed
+    }
+
+    private fun appendLocked(data: ByteArray) {
+        val needed = pendingSize + data.size
+        ensurePendingCapacity(needed)
         System.arraycopy(data, 0, pending, pendingSize, data.size)
         pendingSize = needed
     }
@@ -120,15 +154,21 @@ class AacEncoder(
                 if (buffer != null && size > 0) {
                     buffer.position(info.offset)
                     buffer.limit(info.offset + size)
-                    val bytes = ByteArray(size)
-                    buffer.get(bytes)
                     if (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0) {
                         if (!configEmitted) {
+                            val configBytes = ByteArray(size)
+                            buffer.get(configBytes)
                             configEmitted = true
-                            onConfig(bytes)
+                            onConfig(configBytes)
                         }
                     } else {
-                        onFrame(bytes, info.presentationTimeUs, FRAME_SAMPLES)
+                        if (size > outputDirect.capacity()) {
+                            outputDirect = ByteBuffer.allocateDirect(size)
+                        }
+                        outputDirect.clear()
+                        outputDirect.put(buffer)
+                        outputDirect.flip()
+                        onFrame(outputDirect, size, info.presentationTimeUs, FRAME_SAMPLES)
                     }
                 }
             } finally {
@@ -168,6 +208,7 @@ class AacEncoder(
         const val MIME = MediaFormat.MIMETYPE_AUDIO_AAC
         private const val CSD_KEY = "csd-0"
         private const val MAX_INPUT_SIZE = 16_384
+        private const val MAX_OUTPUT_BUFFER_BYTES = 16_384
         private const val FRAME_BYTES = FRAME_SAMPLES * CHANNELS * 2
     }
 }

@@ -1,6 +1,7 @@
 package io.framex.app.recorder
 
 import org.json.JSONObject
+import kotlin.math.roundToInt
 
 enum class ResolutionOption(
     val key: String,
@@ -15,6 +16,18 @@ enum class ResolutionOption(
 
     companion object {
         fun fromKey(key: String?): ResolutionOption = entries.firstOrNull { it.key == key } ?: P1080
+    }
+}
+
+enum class OrientationOption(val key: String, val label: String) {
+    AUTO("auto", "Auto"),
+    PORTRAIT("portrait", "Portrait"),
+    LANDSCAPE("landscape", "Landscape");
+
+    val isAuto: Boolean get() = this == AUTO
+
+    companion object {
+        fun fromKey(key: String?): OrientationOption = entries.firstOrNull { it.key == key } ?: AUTO
     }
 }
 
@@ -75,6 +88,7 @@ enum class BitrateSelectionOption(val isAuto: Boolean) {
 
 data class RecordingSettings(
     val resolution: ResolutionOption = ResolutionOption.P1080,
+    val orientation: OrientationOption = OrientationOption.AUTO,
     val fps: FpsOption = FpsOption.AUTO,
     val codec: CodecOption = CodecOption.AUTO,
     val bitrateMode: BitrateModeOption = BitrateModeOption.VBR,
@@ -208,6 +222,7 @@ object StatsParser {
 enum class EventKind {
     ENCODER_SELECTED,
     DISPLAY_REFRESH,
+    ORIENTATION_CHANGED,
     RECORDING_STARTED,
     RECORDING_STOPPED,
     BITRATE_CHANGED,
@@ -251,3 +266,39 @@ data class RecorderUiState(
 }
 
 class RecordingFailure(message: String) : Exception(message)
+
+data class CaptureDimensions(val width: Int, val height: Int, val densityDpi: Int)
+
+fun resolveCaptureDimensions(
+    displayWidth: Int,
+    displayHeight: Int,
+    displayDensityDpi: Int,
+    resolution: ResolutionOption,
+    orientation: OrientationOption,
+    displayIsLandscape: Boolean,
+): CaptureDimensions {
+    val safeWidth = displayWidth.coerceAtLeast(2)
+    val safeHeight = displayHeight.coerceAtLeast(2)
+    val shortSide = minOf(safeWidth, safeHeight)
+    val longSide = maxOf(safeWidth, safeHeight)
+    val targetLandscape = when (orientation) {
+        OrientationOption.AUTO -> displayIsLandscape
+        OrientationOption.PORTRAIT -> false
+        OrientationOption.LANDSCAPE -> true
+    }
+    val targetLong = resolution.targetLongSide
+    val scale = if (targetLong == null) {
+        1.0
+    } else {
+        minOf(1.0, targetLong.toDouble() / longSide.toDouble())
+    }
+    val scaledShort = makeEvenDimension((shortSide * scale).roundToInt())
+    val scaledLong = makeEvenDimension((longSide * scale).roundToInt())
+    val width = if (targetLandscape) scaledLong else scaledShort
+    val height = if (targetLandscape) scaledShort else scaledLong
+    val density = (displayDensityDpi * scale).roundToInt().coerceAtLeast(120)
+    return CaptureDimensions(width, height, density)
+}
+
+private fun makeEvenDimension(value: Int): Int =
+    maxOf(2, if (value % 2 == 0) value else value + 1)

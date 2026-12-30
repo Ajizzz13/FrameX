@@ -13,6 +13,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.graphics.Point
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.media.MediaCodec
@@ -64,12 +65,12 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.nio.ByteBuffer
 import java.util.Locale
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
-import kotlin.math.max
-import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
@@ -87,8 +88,12 @@ class RecordingService : Service() {
     private val cleanupDone = AtomicBoolean(false)
     private val startRequested = AtomicBoolean(false)
     private val replaySaving = AtomicBoolean(false)
+    private val displayListenerRegistered = AtomicBoolean(false)
     private val audioLock = Any()
-    private val eosLatch = CountDownLatch(1)
+    private val pendingPublishJobs = CopyOnWriteArrayList<Job>()
+
+    @Volatile
+    private var eosLatch = CountDownLatch(1)
 
     @Volatile
     private var handle: Long = 0L
@@ -135,18 +140,34 @@ class RecordingService : Service() {
     @Volatile
     private var micStarted = false
 
+    @Volatile
+    private var activeLandscape = false
+
+    @Volatile
+    private var targetRolloverLandscape: Boolean? = null
+
+    @Volatile
+    private var recordingStartWallMs: Long = 0L
+
     private var pollJob: Job? = null
+    private var orientationRolloverJob: Job? = null
+    private var projectionResultCode: Int = Activity.RESULT_OK
+    private var sessionStartStampMs: Long = 0L
+    private var segmentIndex: Int = 1
     private var outputFileName: String = ""
     private var codecMime: String = ""
+    private var activeCodecLabel: String = ""
+    private var activeFrameRateHint: Int = 60
     private var captureWidth: Int = 0
     private var captureHeight: Int = 0
     private var appliedBitrateKbps: Int = 0
+    private var lastNotifiedBitrateKbps: Int = 0
     private var appliedBitrateMode: Int = MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR
     private var lastFramesDropped: Long = 0L
     private var lastThermalWarning: Boolean = false
     private var lastThermalPollMs: Long = 0L
-
-    private data class CaptureSize(val width: Int, val height: Int, val densityDpi: Int)
+    private var lastBatteryPollMs: Long = 0L
+    private var cachedBatteryTempC: Float? = null
 
     private data class CreatedEncoder(
         val codec: MediaCodec,
@@ -154,7 +175,42 @@ class RecordingService : Service() {
         val mime: String,
         val label: String,
         val bitrateMode: Int,
+        val frameRate: Int,
     )
+
+    private val displayListener = object : DisplayManager.DisplayListener {
+        override fun onDisplayAdded(displayId: Int) = Unit
+
+        override fun onDisplayRemoved(displayId: Int) = Unit
+
+        override fun onDisplayChanged(displayId: Int) {
+            if (displayId != Display.DEFAULT_DISPLAY) return
+            if (!recordingStarted || stopStarted.get() || !settings.orientation.isAuto) return
+            val newLandscape = isDisplayCurrentlyLandscape()
+            if (newLandscape == activeLandscape) {
+                targetRolloverLandscape = null
+                orientationRolloverJob?.cancel()
+                orientationRolloverJob = null
+                return
+            }
+            if (targetRolloverLandscape == newLandscape && orientationRolloverJob?.isActive == true) {
+                return
+            }
+            targetRolloverLandscape = newLandscape
+            orientationRolloverJob?.cancel()
+            orientationRolloverJob = scope.launch {
+                delay(ORIENTATION_DEBOUNCE_MS)
+                if (!recordingStarted || stopStarted.get()) return@launch
+                lifecycleMutex.withLock {
+                    if (!recordingStarted || stopStarted.get()) return@withLock
+                    val confirmedLandscape = isDisplayCurrentlyLandscape()
+                    if (confirmedLandscape != activeLandscape) {
+                        rolloverForOrientationChange(confirmedLandscape)
+                    }
+                }
+            }
+        }
+    }
 
     private val nativeCallback = object : RecorderCallback {
         override fun onStatsUpdate(statsJson: String) {
@@ -273,12 +329,14 @@ class RecordingService : Service() {
             projection.registerCallback(callback, mainHandler)
             if (stopStarted.get()) return
 
+            projectionResultCode = resultCode
             val directory = recordingsDir()
             if (!directory.exists() && !directory.mkdirs()) {
                 throw RecordingFailure("Cannot create the recordings folder")
             }
-            val stamp = System.currentTimeMillis()
-            outputFileName = recordingFileName(stamp)
+            sessionStartStampMs = System.currentTimeMillis()
+            segmentIndex = 1
+            outputFileName = recordingFileName(sessionStartStampMs, partIndex = segmentIndex)
             val outputFile = File(directory, outputFileName)
             // Rust's fixed fps_mode drops already-encoded inter-frames in frame_pacing.rs,
             // breaking the H.264/HEVC reference chain and causing liquid/smearing corruption.
@@ -294,12 +352,17 @@ class RecordingService : Service() {
             handle = newHandle
             FrameXNative.nativeSetCallback(newHandle, nativeCallback)
 
-            val size = computeCaptureSize()
+            val initialDisplayLandscape = isDisplayCurrentlyLandscape()
+            val size = computeCaptureSize(initialDisplayLandscape)
+            activeLandscape = initialDisplayLandscape
             captureWidth = size.width
             captureHeight = size.height
+            eosLatch = CountDownLatch(1)
             val created = createVideoEncoder(size)
             encoder = created.codec
             inputSurface = created.surface
+            activeCodecLabel = created.label
+            activeFrameRateHint = created.frameRate
             if (stopStarted.get()) return
             if (!FrameXNative.nativeStart(newHandle, resultCode, created.surface)) {
                 val message = FrameXNative.nativeLastError(newHandle)
@@ -308,11 +371,14 @@ class RecordingService : Service() {
             }
             if (stopStarted.get()) return
             appliedBitrateKbps = settings.bitrateKbps
+            lastNotifiedBitrateKbps = appliedBitrateKbps
             appliedBitrateMode = created.bitrateMode
             val display = createVirtualDisplay(projection, size, created.surface)
             virtualDisplay = display
             acceptVideoSamples = true
             recordingStarted = true
+            recordingStartWallMs = System.currentTimeMillis()
+            registerDisplayListenerIfNeeded()
             RecorderRepository.onRecordingStarted(outputFileName)
             RecorderRepository.addEvent(EventKind.RECORDING_STARTED, outputFileName)
             val modeLabel = if (created.bitrateMode == MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR) {
@@ -332,6 +398,7 @@ class RecordingService : Service() {
             )
             startAudio(projection, newHandle)
             if (stopStarted.get()) return
+            postOngoingNotification()
             syncStats()
             startPolling()
         } catch (t: Throwable) {
@@ -344,9 +411,161 @@ class RecordingService : Service() {
         }
     }
 
+    private fun registerDisplayListenerIfNeeded() {
+        if (!settings.orientation.isAuto) return
+        if (!displayListenerRegistered.compareAndSet(false, true)) return
+        val manager = getSystemService(DisplayManager::class.java)
+        if (manager == null) {
+            displayListenerRegistered.set(false)
+            return
+        }
+        manager.registerDisplayListener(displayListener, mainHandler)
+    }
+
+    private fun unregisterDisplayListener() {
+        orientationRolloverJob?.cancel()
+        orientationRolloverJob = null
+        targetRolloverLandscape = null
+        if (!displayListenerRegistered.compareAndSet(true, false)) return
+        runCatching {
+            getSystemService(DisplayManager::class.java)?.unregisterDisplayListener(displayListener)
+        }
+    }
+
+    private suspend fun rolloverForOrientationChange(newLandscape: Boolean) {
+        if (!recordingStarted || stopStarted.get()) return
+        val display = virtualDisplay ?: return
+        val projection = mediaProjection ?: return
+        val oldHandle = handle
+        val oldOutputFileName = outputFileName
+        val newSize = computeCaptureSize(newLandscape)
+        if (newSize.width == captureWidth && newSize.height == captureHeight) {
+            activeLandscape = newLandscape
+            return
+        }
+        try {
+            stopAudioInternal(oldHandle, disableNative = true)
+            val oldCodec = encoder
+            if (oldCodec != null && acceptVideoSamples) {
+                runCatching { oldCodec.signalEndOfInputStream() }
+                runCatching { eosLatch.await(EOS_TIMEOUT_MS, TimeUnit.MILLISECONDS) }
+                delay(30L)
+            }
+            acceptVideoSamples = false
+            runCatching { display.setSurface(null) }
+
+            var oldStopError: String? = null
+            if (oldHandle != 0L) {
+                runCatching { FrameXNative.nativeStop(oldHandle) }
+                val lastError = runCatching { FrameXNative.nativeLastError(oldHandle) }
+                    .getOrDefault("")
+                    .trim()
+                if (lastError.isNotEmpty()) {
+                    oldStopError = lastError
+                }
+                runCatching { FrameXNative.nativeSetCallback(oldHandle, null) }
+                runCatching { FrameXNative.nativeRelease(oldHandle) }
+                handle = 0L
+            }
+            releaseVideoResources()
+
+            if (oldOutputFileName.isNotEmpty()) {
+                val oldFile = File(recordingsDir(), oldOutputFileName)
+                if (oldStopError == null && oldFile.exists()) {
+                    val publishJob = scope.launch {
+                        try {
+                            MediaStorePublisher.publishVideo(
+                                this@RecordingService,
+                                oldFile,
+                                oldOutputFileName,
+                            )
+                        } catch (t: Throwable) {
+                            Log.e(TAG, "publishing rotated segment failed: $oldOutputFileName", t)
+                        } finally {
+                            runCatching { oldFile.delete() }
+                        }
+                    }
+                    pendingPublishJobs.add(publishJob)
+                    publishJob.invokeOnCompletion { pendingPublishJobs.remove(publishJob) }
+                } else {
+                    runCatching { oldFile.delete() }
+                }
+            }
+
+            if (stopStarted.get()) return
+
+            val directory = recordingsDir()
+            segmentIndex += 1
+            outputFileName = recordingFileName(sessionStartStampMs, partIndex = segmentIndex)
+            val nextFile = File(directory, outputFileName)
+            val configJson = settings.copy(fps = FpsOption.AUTO)
+                .toConfigJson(directory.absolutePath, nextFile.absolutePath)
+            val newHandle = try {
+                FrameXNative.nativeInit(configJson)
+            } catch (t: Throwable) {
+                throw RecordingFailure(t.message ?: getString(R.string.error_unknown))
+            }
+            if (newHandle == 0L) throw RecordingFailure(getString(R.string.error_unknown))
+            handle = newHandle
+            FrameXNative.nativeSetCallback(newHandle, nativeCallback)
+
+            lastFramesDropped = 0L
+            lastThermalWarning = false
+            lastThermalPollMs = 0L
+            lastBatteryPollMs = 0L
+            eosLatch = CountDownLatch(1)
+
+            val created = createVideoEncoder(newSize)
+            encoder = created.codec
+            inputSurface = created.surface
+            activeCodecLabel = created.label
+            activeFrameRateHint = created.frameRate
+            captureWidth = newSize.width
+            captureHeight = newSize.height
+            activeLandscape = newLandscape
+
+            if (!FrameXNative.nativeStart(newHandle, projectionResultCode, created.surface)) {
+                val message = FrameXNative.nativeLastError(newHandle)
+                    .ifBlank { getString(R.string.error_unknown) }
+                throw RecordingFailure(message)
+            }
+
+            appliedBitrateKbps = settings.bitrateKbps
+            lastNotifiedBitrateKbps = appliedBitrateKbps
+            appliedBitrateMode = created.bitrateMode
+
+            display.resize(newSize.width, newSize.height, newSize.densityDpi)
+            display.setSurface(created.surface)
+            acceptVideoSamples = true
+            startAudio(projection, newHandle)
+
+            val orientationName = getString(
+                if (newLandscape) R.string.orientation_landscape else R.string.orientation_portrait,
+            )
+            RecorderRepository.addEvent(
+                EventKind.ORIENTATION_CHANGED,
+                getString(
+                    R.string.event_detail_orientation_rollover,
+                    orientationName,
+                    newSize.width,
+                    newSize.height,
+                    oldOutputFileName,
+                ),
+            )
+            postOngoingNotification()
+        } catch (t: Throwable) {
+            if (t is CancellationException) throw t
+            val detail = (t as? RecordingFailure)?.message?.takeIf { it.isNotBlank() }
+                ?: t.message?.takeIf { it.isNotBlank() }
+                ?: getString(R.string.error_unknown)
+            Log.e(TAG, "orientation rollover failed: $detail", t)
+            cleanupInternal(failureDetail = detail, duringStart = false)
+        }
+    }
+
     private fun createVirtualDisplay(
         projection: MediaProjection,
-        size: CaptureSize,
+        size: CaptureDimensions,
         surface: Surface,
     ): VirtualDisplay {
         val display = createLegacyVirtualDisplay(projection, size, surface)
@@ -360,7 +579,7 @@ class RecordingService : Service() {
     @Suppress("DEPRECATION")
     private fun createLegacyVirtualDisplay(
         projection: MediaProjection,
-        size: CaptureSize,
+        size: CaptureDimensions,
         surface: Surface,
     ): VirtualDisplay = projection.createVirtualDisplay(
         VIRTUAL_DISPLAY_NAME,
@@ -390,7 +609,36 @@ class RecordingService : Service() {
         }
     }
 
-    private fun computeCaptureSize(): CaptureSize {
+    private fun isDisplayCurrentlyLandscape(): Boolean {
+        val display = getSystemService(DisplayManager::class.java)
+            ?.getDisplay(Display.DEFAULT_DISPLAY)
+        if (display != null) {
+            val mode = try {
+                display.mode
+            } catch (_: Throwable) {
+                null
+            }
+            val rotatedQuarterTurn = display.rotation == Surface.ROTATION_90 ||
+                display.rotation == Surface.ROTATION_270
+            if (mode != null && mode.physicalWidth > 0 && mode.physicalHeight > 0) {
+                val naturalLandscape = mode.physicalWidth > mode.physicalHeight
+                return naturalLandscape xor rotatedQuarterTurn
+            }
+            @Suppress("DEPRECATION")
+            val point = Point()
+            @Suppress("DEPRECATION")
+            display.getRealSize(point)
+            if (point.x > 0 && point.y > 0) {
+                return point.x > point.y
+            }
+        }
+        val resMetrics = resources.displayMetrics
+        return resMetrics.widthPixels > resMetrics.heightPixels
+    }
+
+    private fun computeCaptureSize(
+        displayLandscape: Boolean = isDisplayCurrentlyLandscape(),
+    ): CaptureDimensions {
         val windowManager = getSystemService(WindowManager::class.java)
         val realWidth: Int
         val realHeight: Int
@@ -409,22 +657,15 @@ class RecordingService : Service() {
             realWidth = metrics.widthPixels
             realHeight = metrics.heightPixels
         }
-        val safeWidth = realWidth.coerceAtLeast(2)
-        val safeHeight = realHeight.coerceAtLeast(2)
-        val longSide = max(safeWidth, safeHeight)
-        val targetLong = settings.resolution.targetLongSide
-        val scale = if (targetLong == null) {
-            1.0
-        } else {
-            min(1.0, targetLong.toDouble() / longSide.toDouble())
-        }
-        val width = makeEven((safeWidth * scale).roundToInt())
-        val height = makeEven((safeHeight * scale).roundToInt())
-        val density = (resources.displayMetrics.densityDpi * scale).roundToInt().coerceAtLeast(120)
-        return CaptureSize(width, height, density)
+        return resolveCaptureDimensions(
+            displayWidth = realWidth,
+            displayHeight = realHeight,
+            displayDensityDpi = resources.displayMetrics.densityDpi,
+            resolution = settings.resolution,
+            orientation = settings.orientation,
+            displayIsLandscape = displayLandscape,
+        )
     }
-
-    private fun makeEven(value: Int): Int = max(2, if (value % 2 == 0) value else value + 1)
 
     private fun findEncoderInfo(mime: String): MediaCodecInfo? {
         val infos = try {
@@ -438,7 +679,7 @@ class RecordingService : Service() {
         return encoders.firstOrNull { it.isHardwareAccelerated } ?: encoders.firstOrNull()
     }
 
-    private fun createVideoEncoder(size: CaptureSize): CreatedEncoder {
+    private fun createVideoEncoder(size: CaptureDimensions): CreatedEncoder {
         val candidates: List<Pair<String, String>> = when (settings.codec) {
             CodecOption.AUTO -> listOf(
                 MediaFormat.MIMETYPE_VIDEO_HEVC to "HEVC",
@@ -496,13 +737,13 @@ class RecordingService : Service() {
                 val codec = MediaCodec.createByCodecName(info.name)
                 createdCodec = codec
                 codecMime = mime
-                codec.setCallback(VideoCallback(codecThread.looper), Handler(codecThread.looper))
+                codec.setCallback(VideoCallback(), Handler(codecThread.looper))
                 codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
                 val surface = codec.createInputSurface()
                 createdSurface = surface
                 codec.start()
                 encoderThread = codecThread
-                return CreatedEncoder(codec, surface, mime, label, resolvedMode)
+                return CreatedEncoder(codec, surface, mime, label, resolvedMode, frameRate)
             } catch (t: Throwable) {
                 lastError = t.message ?: t.javaClass.simpleName
                 runCatching { createdSurface?.release() }
@@ -523,13 +764,15 @@ class RecordingService : Service() {
         return peak.roundToInt().coerceIn(30, 120)
     }
 
-    private inner class VideoCallback(looper: android.os.Looper) : MediaCodec.Callback() {
+    private inner class VideoCallback : MediaCodec.Callback() {
+        private var directBuffer: ByteBuffer = ByteBuffer.allocateDirect(INITIAL_VIDEO_DIRECT_BYTES)
+
         override fun onInputBufferAvailable(codec: MediaCodec, index: Int) {
             // Surface input; the encoder pulls frames from its input surface.
         }
 
         override fun onOutputBufferAvailable(codec: MediaCodec, index: Int, info: MediaCodec.BufferInfo) {
-            var bytes: ByteArray? = null
+            var sampleLength = 0
             var samplePtsUs = info.presentationTimeUs
             var sampleFlags = info.flags
             var submitHandle = 0L
@@ -541,11 +784,15 @@ class RecordingService : Service() {
                 if (size > 0 && !isConfig && acceptVideoSamples && sessionHandle != 0L) {
                     val buffer = codec.getOutputBuffer(index)
                     if (buffer != null) {
+                        if (size > directBuffer.capacity()) {
+                            directBuffer = ByteBuffer.allocateDirect(size)
+                        }
                         buffer.position(info.offset)
                         buffer.limit(info.offset + size)
-                        val copy = ByteArray(size)
-                        buffer.get(copy)
-                        bytes = copy
+                        directBuffer.clear()
+                        directBuffer.put(buffer)
+                        directBuffer.flip()
+                        sampleLength = size
                         samplePtsUs = info.presentationTimeUs
                         sampleFlags = info.flags
                         submitHandle = sessionHandle
@@ -557,12 +804,12 @@ class RecordingService : Service() {
                 // Return the encoder buffer before touching JNI or the muxer.
                 runCatching { codec.releaseOutputBuffer(index, false) }
             }
-            val pending = bytes
-            if (pending != null && submitHandle != 0L) {
+            if (sampleLength > 0 && submitHandle != 0L) {
                 try {
-                    FrameXNative.nativeSubmitVideoSample(
+                    FrameXNative.nativeSubmitVideoDirect(
                         submitHandle,
-                        pending,
+                        directBuffer,
+                        sampleLength,
                         samplePtsUs,
                         sampleFlags,
                     )
@@ -630,7 +877,7 @@ class RecordingService : Service() {
     private fun reportLatency(sessionHandle: Long, presentationTimeUs: Long) {
         val nowUs = System.nanoTime() / 1_000L
         val latencyUs = (nowUs - presentationTimeUs).coerceIn(0L, 200_000L)
-        val frameIntervalUs = 1_000_000L / settings.fps.hintFps.coerceAtLeast(1)
+        val frameIntervalUs = 1_000_000L / activeFrameRateHint.coerceAtLeast(1)
         // Encoder latency expressed in frame intervals is the queue-depth
         // estimate handed to the adaptive bitrate controller.
         val depth = ((latencyUs + frameIntervalUs - 1L) / frameIntervalUs).coerceIn(0L, 30L).toInt()
@@ -668,9 +915,15 @@ class RecordingService : Service() {
                     throw IllegalStateException(raw.ifBlank { "Cannot configure the audio track" })
                 }
             },
-            onFrame = { data, ptsUs, sampleCount ->
-                if (audioEngineActive) {
-                    FrameXNative.nativeSubmitAudioSample(sessionHandle, data, ptsUs, sampleCount)
+            onFrame = { buffer, length, ptsUs, sampleCount ->
+                if (audioEngineActive && length > 0) {
+                    FrameXNative.nativeSubmitAudioDirect(
+                        sessionHandle,
+                        buffer,
+                        length,
+                        ptsUs,
+                        sampleCount,
+                    )
                 }
             },
         )
@@ -686,12 +939,23 @@ class RecordingService : Service() {
         var internalRunning = false
         if (settings.audioMic) {
             val sink = object : MicSink {
+                private var fallbackDirect: ByteBuffer? = null
+
                 override fun onMicPcm(data: ByteArray, length: Int, ptsUs: Long) {
                     if (!audioEngineActive) return
                     val limit = length.coerceIn(0, data.size)
                     if (limit == 0) return
-                    val slice = if (limit == data.size) data else data.copyOf(limit)
-                    FrameXNative.nativeOnAudioData(sessionHandle, slice, limit, ptsUs, true)
+                    val direct = fallbackDirect?.takeIf { it.capacity() >= limit }
+                        ?: ByteBuffer.allocateDirect(limit).also { fallbackDirect = it }
+                    direct.clear()
+                    direct.put(data, 0, limit)
+                    direct.flip()
+                    FrameXNative.nativeOnAudioDirect(sessionHandle, direct, limit, ptsUs, true)
+                }
+
+                override fun onMicPcmDirect(buffer: ByteBuffer, length: Int, ptsUs: Long) {
+                    if (!audioEngineActive || length <= 0) return
+                    FrameXNative.nativeOnAudioDirect(sessionHandle, buffer, length, ptsUs, true)
                 }
             }
             micRunning = try {
@@ -707,13 +971,9 @@ class RecordingService : Service() {
             }
         }
         if (settings.audioInternal) {
-            val source = PlaybackCaptureSource(projection) { data, length, ptsUs ->
-                if (audioEngineActive) {
-                    val limit = length.coerceIn(0, data.size)
-                    if (limit > 0) {
-                        val slice = if (limit == data.size) data else data.copyOf(limit)
-                        FrameXNative.nativeOnAudioData(sessionHandle, slice, limit, ptsUs, false)
-                    }
+            val source = PlaybackCaptureSource(projection) { buffer, length, ptsUs ->
+                if (audioEngineActive && length > 0) {
+                    FrameXNative.nativeOnAudioDirect(sessionHandle, buffer, length, ptsUs, false)
                 }
             }
             internalRunning = source.start()
@@ -739,17 +999,22 @@ class RecordingService : Service() {
         }
         audioPumpThread = thread
         val handler = Handler(thread.looper)
+        val drainDirect = ByteBuffer.allocateDirect(DRAIN_MAX_SAMPLES * 2)
         val tick = object : Runnable {
             override fun run() {
                 if (!audioEngineActive || !recordingStarted || stopStarted.get()) return
                 val encoder = aacEncoder ?: return
-                val drained = try {
-                    FrameXNative.nativeDrainMixedAudio(sessionHandle, DRAIN_MAX_SAMPLES)
+                val drainedBytes = try {
+                    FrameXNative.nativeDrainMixedAudioDirect(
+                        sessionHandle,
+                        drainDirect,
+                        DRAIN_MAX_SAMPLES,
+                    )
                 } catch (_: Throwable) {
-                    ByteArray(0)
+                    0
                 }
-                if (drained.isNotEmpty()) {
-                    val ok = encoder.queuePcm(drained)
+                if (drainedBytes > 0) {
+                    val ok = encoder.queuePcmDirect(drainDirect, drainedBytes)
                     if (!ok) {
                         audioRuntimeFailure(sessionHandle)
                         return
@@ -853,7 +1118,10 @@ class RecordingService : Service() {
         }
         lastThermalWarning = showThermalWarning
 
-        updateOngoingNotification(stats)
+        if (appliedBitrateKbps > 0 && appliedBitrateKbps != lastNotifiedBitrateKbps) {
+            lastNotifiedBitrateKbps = appliedBitrateKbps
+            postOngoingNotification()
+        }
     }
 
     private fun applyBitrate(kbps: Int): Boolean {
@@ -890,7 +1158,11 @@ class RecordingService : Service() {
     }
 
     private fun readThermalState(): Pair<String, Float> {
-        val temperature = readBatteryTemperatureC()
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastBatteryPollMs >= BATTERY_TEMP_POLL_INTERVAL_MS || lastBatteryPollMs == 0L) {
+            lastBatteryPollMs = now
+            cachedBatteryTempC = readBatteryTemperatureC()
+        }
         val power = getSystemService(PowerManager::class.java)
         val raw = power?.currentThermalStatus ?: PowerManager.THERMAL_STATUS_NONE
         val status = when (raw) {
@@ -903,7 +1175,7 @@ class RecordingService : Service() {
             PowerManager.THERMAL_STATUS_SHUTDOWN -> "critical"
             else -> "nominal"
         }
-        return status to (temperature ?: -1f)
+        return status to (cachedBatteryTempC ?: -1f)
     }
 
     private fun readBatteryTemperatureC(): Float? {
@@ -1007,6 +1279,7 @@ class RecordingService : Service() {
         if (!cleanupDone.compareAndSet(false, true)) return
         withContext(NonCancellable) {
             stopStarted.set(true)
+            unregisterDisplayListener()
             pollJob?.cancel()
             pollJob = null
             val sessionHandle = handle
@@ -1071,6 +1344,9 @@ class RecordingService : Service() {
             } else if (outputFileName.isNotEmpty()) {
                 runCatching { File(recordingsDir(), outputFileName).delete() }
             }
+            pendingPublishJobs.toList().forEach { job ->
+                runCatching { job.join() }
+            }
             val finalFailure = failure ?: publishFailure
             val startFailure = duringStart || !wasStarted
             if (finalFailure != null) {
@@ -1094,8 +1370,10 @@ class RecordingService : Service() {
                 }
             }
             appliedBitrateKbps = 0
+            lastNotifiedBitrateKbps = 0
             lastFramesDropped = 0L
             lastThermalWarning = false
+            recordingStartWallMs = 0L
             runCatching { ServiceCompat.stopForeground(this@RecordingService, ServiceCompat.STOP_FOREGROUND_REMOVE) }
             stopSelf()
         }
@@ -1149,7 +1427,11 @@ class RecordingService : Service() {
         )
     }
 
-    private fun buildOngoingNotification(text: String): Notification {
+    private fun buildOngoingNotification(
+        text: String,
+        showChronometer: Boolean = false,
+    ): Notification {
+        val useChrono = showChronometer && recordingStartWallMs > 0L
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_record)
             .setContentTitle(getString(R.string.notif_title))
@@ -1157,7 +1439,13 @@ class RecordingService : Service() {
             .setContentIntent(openAppPendingIntent())
             .setOngoing(true)
             .setOnlyAlertOnce(true)
-            .setShowWhen(false)
+            .setShowWhen(useChrono)
+            .apply {
+                if (useChrono) {
+                    setWhen(recordingStartWallMs)
+                    setUsesChronometer(true)
+                }
+            }
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
@@ -1186,14 +1474,19 @@ class RecordingService : Service() {
         return builder.build()
     }
 
-    private fun updateOngoingNotification(stats: RecorderStats) {
-        val bitrate = if (stats.bitrateCurrentKbps > 0) stats.bitrateCurrentKbps else stats.bitrateTargetKbps
-        val text = getString(
-            R.string.notif_text,
-            formatDuration(stats.uptimeMs),
-            formatBitrate(bitrate),
+    private fun postOngoingNotification() {
+        val bitrate = if (appliedBitrateKbps > 0) appliedBitrateKbps else settings.bitrateKbps
+        val codecPart = activeCodecLabel.ifBlank { settings.codec.label }
+        val modePart = if (captureWidth > 0 && captureHeight > 0) {
+            "${captureWidth}x${captureHeight} · $codecPart"
+        } else {
+            "${settings.resolution.label} · $codecPart"
+        }
+        val text = getString(R.string.notif_text, modePart, formatBitrate(bitrate))
+        postNotification(
+            NOTIFICATION_ID,
+            buildOngoingNotification(text, showChronometer = true),
         )
-        postNotification(NOTIFICATION_ID, buildOngoingNotification(text))
     }
 
     private fun postReplaySavedNotification(path: String) {
@@ -1222,6 +1515,7 @@ class RecordingService : Service() {
     }
 
     override fun onDestroy() {
+        unregisterDisplayListener()
         pollJob?.cancel()
         pollJob = null
         stopAudioInternal(handle, disableNative = false)
@@ -1264,6 +1558,7 @@ class RecordingService : Service() {
         private const val EXTRA_RESULT_CODE = "extra_result_code"
         private const val EXTRA_RESULT_DATA = "extra_result_data"
         private const val EXTRA_RESOLUTION = "extra_resolution"
+        private const val EXTRA_ORIENTATION = "extra_orientation"
         private const val EXTRA_FPS = "extra_fps"
         private const val EXTRA_CODEC = "extra_codec"
         private const val EXTRA_BITRATE_MODE = "extra_bitrate_mode"
@@ -1277,7 +1572,10 @@ class RecordingService : Service() {
 
         private const val AUDIO_PUMP_INTERVAL_MS = 20L
         private const val DRAIN_MAX_SAMPLES = 4_800
-        private const val THERMAL_POLL_INTERVAL_MS = 2_000L
+        private const val INITIAL_VIDEO_DIRECT_BYTES = 512 * 1024
+        private const val ORIENTATION_DEBOUNCE_MS = 350L
+        private const val THERMAL_POLL_INTERVAL_MS = 5_000L
+        private const val BATTERY_TEMP_POLL_INTERVAL_MS = 10_000L
         private const val EOS_TIMEOUT_MS = 700L
         private const val MAX_FPS_TO_ENCODER_KEY = "max-fps-to-encoder"
 
@@ -1291,6 +1589,7 @@ class RecordingService : Service() {
             putExtra(EXTRA_RESULT_CODE, resultCode)
             putExtra(EXTRA_RESULT_DATA, resultData)
             putExtra(EXTRA_RESOLUTION, settings.resolution.key)
+            putExtra(EXTRA_ORIENTATION, settings.orientation.key)
             putExtra(EXTRA_FPS, settings.fps.key)
             putExtra(EXTRA_CODEC, settings.codec.key)
             putExtra(EXTRA_BITRATE_MODE, settings.bitrateMode.key)
@@ -1311,6 +1610,7 @@ class RecordingService : Service() {
 
         private fun settingsFrom(intent: Intent): RecordingSettings = RecordingSettings(
             resolution = ResolutionOption.fromKey(intent.getStringExtra(EXTRA_RESOLUTION)),
+            orientation = OrientationOption.fromKey(intent.getStringExtra(EXTRA_ORIENTATION)),
             fps = FpsOption.fromKey(intent.getStringExtra(EXTRA_FPS)),
             codec = CodecOption.fromKey(intent.getStringExtra(EXTRA_CODEC)),
             bitrateMode = BitrateModeOption.fromKey(intent.getStringExtra(EXTRA_BITRATE_MODE)),

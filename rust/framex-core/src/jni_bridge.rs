@@ -5,7 +5,7 @@
 //! a safe default when the handle is unknown.
 
 use crate::session::{now_ms, Session};
-use jni::objects::{GlobalRef, JByteArray, JObject, JString, JValue};
+use jni::objects::{GlobalRef, JByteArray, JByteBuffer, JObject, JString, JValue};
 use jni::sys::{jboolean, jbyteArray, jfloat, jint, jlong, jstring, JNI_FALSE, JNI_TRUE};
 use jni::JNIEnv;
 use std::collections::HashMap;
@@ -227,6 +227,23 @@ pub extern "system" fn Java_io_framex_app_bridge_FrameXNative_nativeGetStats<'lo
     }
 }
 
+fn direct_buffer_slice<'a>(
+    env: &JNIEnv<'a>,
+    buffer: &JByteBuffer<'a>,
+    length: jint,
+) -> Option<&'a [u8]> {
+    if length <= 0 || buffer.is_null() {
+        return None;
+    }
+    let ptr = env.get_direct_buffer_address(buffer).ok()?;
+    let cap = env.get_direct_buffer_capacity(buffer).ok()?;
+    let len = (length as usize).min(cap);
+    if ptr.is_null() || len == 0 {
+        return None;
+    }
+    Some(unsafe { std::slice::from_raw_parts(ptr as *const u8, len) })
+}
+
 #[no_mangle]
 pub extern "system" fn Java_io_framex_app_bridge_FrameXNative_nativeOnAudioData<'local>(
     env: JNIEnv<'local>,
@@ -252,6 +269,26 @@ pub extern "system" fn Java_io_framex_app_bridge_FrameXNative_nativeOnAudioData<
 }
 
 #[no_mangle]
+pub extern "system" fn Java_io_framex_app_bridge_FrameXNative_nativeOnAudioDirect<'local>(
+    env: JNIEnv<'local>,
+    _this: JObject<'local>,
+    handle: jlong,
+    buffer: JByteBuffer<'local>,
+    length: jint,
+    pts_us: jlong,
+    is_mic: jboolean,
+) {
+    let Some(session) = session_for(handle) else {
+        return;
+    };
+    let Some(slice) = direct_buffer_slice(&env, &buffer, length) else {
+        return;
+    };
+    let mut guard = lock(&session);
+    guard.on_audio_pcm(slice, pts_us, is_mic != 0);
+}
+
+#[no_mangle]
 pub extern "system" fn Java_io_framex_app_bridge_FrameXNative_nativeDrainMixedAudio<'local>(
     env: JNIEnv<'local>,
     _this: JObject<'local>,
@@ -273,6 +310,61 @@ pub extern "system" fn Java_io_framex_app_bridge_FrameXNative_nativeDrainMixedAu
         Ok(array) => array.into_raw(),
         Err(_) => std::ptr::null_mut(),
     }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_framex_app_bridge_FrameXNative_nativeDrainMixedAudioDirect<
+    'local,
+>(
+    env: JNIEnv<'local>,
+    _this: JObject<'local>,
+    handle: jlong,
+    buffer: JByteBuffer<'local>,
+    max_samples: jint,
+) -> jint {
+    if max_samples <= 0 || buffer.is_null() {
+        return 0;
+    }
+    let Ok(ptr) = env.get_direct_buffer_address(&buffer) else {
+        return 0;
+    };
+    let Ok(cap) = env.get_direct_buffer_capacity(&buffer) else {
+        return 0;
+    };
+    if ptr.is_null() || cap < 4 {
+        return 0;
+    }
+    let cap_samples = (cap / 2) - ((cap / 2) % 2);
+    let request = (max_samples as usize).min(cap_samples);
+    if request == 0 {
+        return 0;
+    }
+    let Some(session) = session_for(handle) else {
+        return 0;
+    };
+    thread_local! {
+        static SCRATCH_PCM: std::cell::RefCell<Vec<i16>> =
+            std::cell::RefCell::new(Vec::with_capacity(8_192));
+    }
+    SCRATCH_PCM.with(|cell| {
+        let mut scratch = cell.borrow_mut();
+        {
+            let mut guard = lock(&session);
+            guard.drain_audio_into(request, &mut scratch);
+        }
+        let sample_count = scratch.len().min(cap / 2);
+        let byte_len = sample_count * 2;
+        if byte_len == 0 {
+            return 0;
+        }
+        let dst = unsafe { std::slice::from_raw_parts_mut(ptr, byte_len) };
+        for (i, sample) in scratch.iter().take(sample_count).enumerate() {
+            let le = sample.to_le_bytes();
+            dst[i * 2] = le[0];
+            dst[i * 2 + 1] = le[1];
+        }
+        byte_len as jint
+    })
 }
 
 #[no_mangle]
@@ -403,6 +495,33 @@ pub extern "system" fn Java_io_framex_app_bridge_FrameXNative_nativeSubmitVideoS
 }
 
 #[no_mangle]
+pub extern "system" fn Java_io_framex_app_bridge_FrameXNative_nativeSubmitVideoDirect<'local>(
+    env: JNIEnv<'local>,
+    _this: JObject<'local>,
+    handle: jlong,
+    buffer: JByteBuffer<'local>,
+    length: jint,
+    pts_us: jlong,
+    flags: jint,
+) -> jboolean {
+    let Some(session) = session_for(handle) else {
+        return JNI_FALSE;
+    };
+    let Some(slice) = direct_buffer_slice(&env, &buffer, length) else {
+        return JNI_FALSE;
+    };
+    let accepted = {
+        let mut guard = lock(&session);
+        guard.submit_video_slice(slice, pts_us, flags)
+    };
+    if accepted {
+        JNI_TRUE
+    } else {
+        JNI_FALSE
+    }
+}
+
+#[no_mangle]
 pub extern "system" fn Java_io_framex_app_bridge_FrameXNative_nativeSubmitAudioSample<'local>(
     env: JNIEnv<'local>,
     _this: JObject<'local>,
@@ -420,6 +539,33 @@ pub extern "system" fn Java_io_framex_app_bridge_FrameXNative_nativeSubmitAudioS
     let accepted = {
         let mut guard = lock(&session);
         guard.submit_audio(bytes, pts_us, sample_count.max(0) as u32)
+    };
+    if accepted {
+        JNI_TRUE
+    } else {
+        JNI_FALSE
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_framex_app_bridge_FrameXNative_nativeSubmitAudioDirect<'local>(
+    env: JNIEnv<'local>,
+    _this: JObject<'local>,
+    handle: jlong,
+    buffer: JByteBuffer<'local>,
+    length: jint,
+    pts_us: jlong,
+    sample_count: jint,
+) -> jboolean {
+    let Some(session) = session_for(handle) else {
+        return JNI_FALSE;
+    };
+    let Some(slice) = direct_buffer_slice(&env, &buffer, length) else {
+        return JNI_FALSE;
+    };
+    let accepted = {
+        let mut guard = lock(&session);
+        guard.submit_audio_slice(slice, pts_us, sample_count.max(0) as u32)
     };
     if accepted {
         JNI_TRUE

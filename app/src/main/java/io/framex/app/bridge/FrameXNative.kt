@@ -1,6 +1,7 @@
 package io.framex.app.bridge
 
 import android.view.Surface
+import java.nio.ByteBuffer
 
 /**
  * JNI surface of the native FrameX engine (`libframex_core.so`).
@@ -33,6 +34,14 @@ object FrameXNative {
         isMic: Boolean,
     )
 
+    external fun nativeOnAudioDirect(
+        handle: Long,
+        buffer: ByteBuffer,
+        length: Int,
+        ptsUs: Long,
+        isMic: Boolean,
+    )
+
     external fun nativeConfigureVideo(
         handle: Long,
         mime: String,
@@ -57,6 +66,14 @@ object FrameXNative {
         flags: Int,
     ): Boolean
 
+    external fun nativeSubmitVideoDirect(
+        handle: Long,
+        buffer: ByteBuffer,
+        length: Int,
+        ptsUs: Long,
+        flags: Int,
+    ): Boolean
+
     external fun nativeSubmitAudioSample(
         handle: Long,
         data: ByteArray,
@@ -64,7 +81,17 @@ object FrameXNative {
         sampleCount: Int,
     ): Boolean
 
+    external fun nativeSubmitAudioDirect(
+        handle: Long,
+        buffer: ByteBuffer,
+        length: Int,
+        ptsUs: Long,
+        sampleCount: Int,
+    ): Boolean
+
     external fun nativeDrainMixedAudio(handle: Long, maxSamples: Int): ByteArray
+
+    external fun nativeDrainMixedAudioDirect(handle: Long, buffer: ByteBuffer, maxSamples: Int): Int
 
     external fun nativeReportQueueDepth(handle: Long, depth: Int)
 

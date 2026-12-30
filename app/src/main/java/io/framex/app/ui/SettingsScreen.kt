@@ -44,6 +44,7 @@ import io.framex.app.recorder.CodecOption
 import io.framex.app.recorder.FpsOption
 import io.framex.app.recorder.MAX_BITRATE_KBPS
 import io.framex.app.recorder.MIN_BITRATE_KBPS
+import io.framex.app.recorder.OrientationOption
 import io.framex.app.recorder.RecorderRepository
 import io.framex.app.recorder.RecorderUiState
 import io.framex.app.recorder.ResolutionOption
@@ -104,6 +105,22 @@ fun SettingsScreen(
                 },
                 onSelect = { option ->
                     RecorderRepository.updateSettings { it.copy(resolution = option) }
+                },
+            )
+            OptionChips(
+                label = stringResource(R.string.orientation_label),
+                options = OrientationOption.entries,
+                selected = settings.orientation,
+                enabled = editable,
+                optionText = { option ->
+                    when (option) {
+                        OrientationOption.AUTO -> stringResource(R.string.option_auto)
+                        OrientationOption.PORTRAIT -> stringResource(R.string.orientation_portrait)
+                        OrientationOption.LANDSCAPE -> stringResource(R.string.orientation_landscape)
+                    }
+                },
+                onSelect = { option ->
+                    RecorderRepository.updateSettings { it.copy(orientation = option) }
                 },
             )
             OptionChips(

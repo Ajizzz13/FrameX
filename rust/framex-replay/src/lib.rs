@@ -129,19 +129,28 @@ impl RingBuffer {
         LENGTH_PREFIX_BYTES + rec.len as usize
     }
 
-    fn overlaps(&self, start: usize, total: usize) -> bool {
-        let end = start + total;
-        self.records.iter().any(|rec| {
-            let rec_start = rec.offset;
-            let rec_end = rec.offset + self.record_total(rec);
-            start < rec_end && rec_start < end
-        })
-    }
-
     /// Stores a sample. Returns false when the sample is larger than the whole
     /// arena or `data` is empty.
     pub fn push(&mut self, sample: &StoredSample) -> bool {
-        let len = sample.data.len();
+        self.push_raw(
+            sample.track,
+            sample.pts_us,
+            sample.aux,
+            sample.is_keyframe,
+            &sample.data,
+        )
+    }
+
+    /// Zero-copy slice entry point into the mmap arena.
+    pub fn push_raw(
+        &mut self,
+        track: TrackKind,
+        pts_us: i64,
+        aux: u32,
+        is_keyframe: bool,
+        data: &[u8],
+    ) -> bool {
+        let len = data.len();
         if len == 0 || len > u32::MAX as usize {
             return false;
         }
@@ -150,18 +159,38 @@ impl RingBuffer {
             return false;
         }
         if self.write_pos + total > self.capacity {
+            let old_write_pos = self.write_pos;
+            // Evict any remaining tail records in [old_write_pos .. capacity) so
+            // `records` remains strictly ordered behind `write_pos` after wrapping.
+            while let Some(front) = self.records.front() {
+                if front.offset >= old_write_pos {
+                    let rec = self.records.pop_front().unwrap();
+                    let rec_total = self.record_total(&rec);
+                    self.live_bytes = self.live_bytes.saturating_sub(rec_total);
+                } else {
+                    break;
+                }
+            }
             self.write_pos = 0;
         }
 
+        let end = self.write_pos + total;
         loop {
             let over_budget = self.live_bytes + total > self.capacity;
-            let overlaps = self.overlaps(self.write_pos, total);
-            if !over_budget && !overlaps {
+            let overlaps_front = match self.records.front() {
+                Some(rec) => {
+                    let rec_start = rec.offset;
+                    let rec_end = rec.offset + self.record_total(rec);
+                    self.write_pos < rec_end && rec_start < end
+                }
+                None => false,
+            };
+            if !over_budget && !overlaps_front {
                 break;
             }
             match self.records.pop_front() {
                 Some(rec) => {
-                    let rec_total = LENGTH_PREFIX_BYTES + rec.len as usize;
+                    let rec_total = self.record_total(&rec);
                     self.live_bytes = self.live_bytes.saturating_sub(rec_total);
                 }
                 None => break,
@@ -170,14 +199,14 @@ impl RingBuffer {
 
         let start = self.write_pos;
         self.arena[start..start + LENGTH_PREFIX_BYTES].copy_from_slice(&(len as u32).to_le_bytes());
-        self.arena[start + LENGTH_PREFIX_BYTES..start + total].copy_from_slice(&sample.data);
+        self.arena[start + LENGTH_PREFIX_BYTES..start + total].copy_from_slice(data);
         self.records.push_back(Record {
             offset: start,
             len: len as u32,
-            track: sample.track,
-            pts_us: sample.pts_us,
-            aux: sample.aux,
-            is_keyframe: sample.is_keyframe,
+            track,
+            pts_us,
+            aux,
+            is_keyframe,
         });
         self.live_bytes += total;
         self.write_pos = (start + total) % self.capacity;

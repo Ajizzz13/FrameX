@@ -1,13 +1,25 @@
 #include "audio_capture.h"
 
 #include <android/log.h>
+#include <time.h>
 
+#include <algorithm>
+#include <cstring>
 #include <mutex>
 #include <vector>
 
 namespace {
 
 constexpr char kLogTag[] = "FrameXAudio";
+// 16,384 stereo frames = 65,536 bytes (>340 ms at 48 kHz), plenty for Oboe bursts.
+constexpr int32_t kDirectScratchFrames = 16384;
+
+int64_t monotonicUs() {
+    struct timespec ts {};
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return static_cast<int64_t>(ts.tv_sec) * 1000000LL +
+           static_cast<int64_t>(ts.tv_nsec) / 1000LL;
+}
 
 void logError(const char* message, oboe::Result result) {
     __android_log_print(ANDROID_LOG_ERROR, kLogTag, "%s: %s", message,
@@ -77,9 +89,12 @@ bool MicCapture::start(JNIEnv* env, int sampleRate, int channels, jobject sink) 
         return false;
     }
     onPcm_ = env->GetMethodID(sinkClass, "onMicPcm", "([BIJ)V");
-    env->DeleteLocalRef(sinkClass);
-    if (onPcm_ == nullptr) {
+    onPcmDirect_ = env->GetMethodID(sinkClass, "onMicPcmDirect", "(Ljava/nio/ByteBuffer;IJ)V");
+    if (env->ExceptionCheck()) {
         env->ExceptionClear();
+    }
+    env->DeleteLocalRef(sinkClass);
+    if (onPcm_ == nullptr && onPcmDirect_ == nullptr) {
         return false;
     }
 
@@ -92,8 +107,34 @@ bool MicCapture::start(JNIEnv* env, int sampleRate, int channels, jobject sink) 
         return false;
     }
 
-    framesEmitted_ = 0;
+    if (directBuffer_ != nullptr) {
+        env->DeleteGlobalRef(directBuffer_);
+        directBuffer_ = nullptr;
+        directBufferBytes_ = 0;
+    }
+    if (onPcmDirect_ != nullptr) {
+        directScratch_.resize(static_cast<size_t>(kDirectScratchFrames) * 2);
+        const int32_t capacityBytes =
+            static_cast<int32_t>(directScratch_.size() * sizeof(int16_t));
+        jobject localDirect = env->NewDirectByteBuffer(directScratch_.data(), capacityBytes);
+        if (localDirect != nullptr) {
+            directBuffer_ = env->NewGlobalRef(localDirect);
+            env->DeleteLocalRef(localDirect);
+            if (directBuffer_ != nullptr) {
+                directBufferBytes_ = capacityBytes;
+            }
+        }
+        if (env->ExceptionCheck()) {
+            env->ExceptionClear();
+        }
+    }
+
     if (!openStreamLocked(sampleRate, channels)) {
+        if (directBuffer_ != nullptr) {
+            env->DeleteGlobalRef(directBuffer_);
+            directBuffer_ = nullptr;
+            directBufferBytes_ = 0;
+        }
         env->DeleteGlobalRef(sink_);
         sink_ = nullptr;
         return false;
@@ -113,6 +154,11 @@ bool MicCapture::start(JNIEnv* env, int sampleRate, int channels, jobject sink) 
         if (stream_ == stream) {
             stream_.reset();
         }
+        if (directBuffer_ != nullptr) {
+            env->DeleteGlobalRef(directBuffer_);
+            directBuffer_ = nullptr;
+            directBufferBytes_ = 0;
+        }
         if (sink_ != nullptr) {
             env->DeleteGlobalRef(sink_);
             sink_ = nullptr;
@@ -130,14 +176,21 @@ void MicCapture::stop(JNIEnv* env) {
         stream_->close();
         stream_.reset();
     }
-    if (sink_ != nullptr && env != nullptr) {
-        env->DeleteGlobalRef(sink_);
-        sink_ = nullptr;
+    if (env != nullptr) {
+        if (directBuffer_ != nullptr) {
+            env->DeleteGlobalRef(directBuffer_);
+            directBuffer_ = nullptr;
+            directBufferBytes_ = 0;
+        }
+        if (sink_ != nullptr) {
+            env->DeleteGlobalRef(sink_);
+            sink_ = nullptr;
+        }
     }
 }
 
 void MicCapture::emitPcm(void* audioData, int32_t numFrames) {
-    if (!vm_ || !sink_ || onPcm_ == nullptr || sampleRate_ <= 0) {
+    if (!vm_ || !sink_ || sampleRate_ <= 0) {
         return;
     }
     JNIEnv* env = nullptr;
@@ -150,12 +203,43 @@ void MicCapture::emitPcm(void* audioData, int32_t numFrames) {
         return;
     }
 
-    // The Rust mixer always consumes interleaved stereo. Some devices cannot
-    // provide a stereo microphone stream even with conversion enabled, so mono
-    // input is duplicated into both channels here.
+    // Timestamp the start of this captured burst against CLOCK_MONOTONIC so it
+    // shares the exact clock domain as MediaCodec Surface video frames.
+    const int64_t frameDurationUs =
+        static_cast<int64_t>(numFrames) * 1000000LL / sampleRate_;
+    const int64_t ptsUs = std::max<int64_t>(1LL, monotonicUs() - frameDurationUs);
     const int32_t stereoBytes = numFrames * 2 * static_cast<int32_t>(sizeof(int16_t));
-    const int64_t ptsUs = framesEmitted_ * 1000000LL / sampleRate_;
     const auto* samples = static_cast<const int16_t*>(audioData);
+
+    // Zero-allocation fast path using the preallocated DirectByteBuffer.
+    if (directBuffer_ != nullptr && onPcmDirect_ != nullptr && stereoBytes <= directBufferBytes_) {
+        int16_t* dst = directScratch_.data();
+        if (channels_ == 2) {
+            std::memcpy(dst, samples, static_cast<size_t>(stereoBytes));
+        } else if (channels_ == 1) {
+            for (int32_t i = 0; i < numFrames; ++i) {
+                const int16_t sample = samples[i];
+                dst[static_cast<size_t>(i) * 2] = sample;
+                dst[static_cast<size_t>(i) * 2 + 1] = sample;
+            }
+        } else if (channels_ > 2) {
+            for (int32_t i = 0; i < numFrames; ++i) {
+                dst[static_cast<size_t>(i) * 2] = samples[static_cast<size_t>(i) * channels_];
+                dst[static_cast<size_t>(i) * 2 + 1] =
+                    samples[static_cast<size_t>(i) * channels_ + 1];
+            }
+        }
+        env->CallVoidMethod(sink_, onPcmDirect_, directBuffer_, stereoBytes,
+                            static_cast<jlong>(ptsUs));
+        if (env->ExceptionCheck()) {
+            env->ExceptionClear();
+        }
+        return;
+    }
+
+    if (onPcm_ == nullptr) {
+        return;
+    }
     jbyteArray payload = nullptr;
     if (channels_ == 2) {
         payload = env->NewByteArray(stereoBytes);
@@ -193,10 +277,7 @@ void MicCapture::emitPcm(void* audioData, int32_t numFrames) {
         if (env->ExceptionCheck()) {
             env->ExceptionClear();
         }
-        framesEmitted_ += numFrames;
     }
-    // The callback thread stays attached for the life of the stream; Oboe
-    // detaches it when the stream closes.
 }
 
 oboe::DataCallbackResult MicCapture::onAudioReady(oboe::AudioStream* /*stream*/, void* audioData,

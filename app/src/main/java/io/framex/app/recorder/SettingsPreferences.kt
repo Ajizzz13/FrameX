@@ -13,6 +13,9 @@ class SettingsPreferences(private val prefs: SharedPreferences) {
             resolution = ResolutionOption.fromKey(
                 prefs.getString(KEY_RESOLUTION, defaults.resolution.key),
             ),
+            orientation = OrientationOption.fromKey(
+                prefs.getString(KEY_ORIENTATION, defaults.orientation.key),
+            ),
             fps = FpsOption.fromKey(
                 prefs.getString(KEY_FPS, defaults.fps.key),
             ),
@@ -42,6 +45,7 @@ class SettingsPreferences(private val prefs: SharedPreferences) {
         val safe = settings.sanitized()
         prefs.edit()
             .putString(KEY_RESOLUTION, safe.resolution.key)
+            .putString(KEY_ORIENTATION, safe.orientation.key)
             .putString(KEY_FPS, safe.fps.key)
             .putString(KEY_CODEC, safe.codec.key)
             .putString(KEY_BITRATE_MODE, safe.bitrateMode.key)
@@ -59,6 +63,7 @@ class SettingsPreferences(private val prefs: SharedPreferences) {
         const val PREFS_NAME = "framex_prefs"
 
         private const val KEY_RESOLUTION = "settings_resolution"
+        private const val KEY_ORIENTATION = "settings_orientation"
         private const val KEY_FPS = "settings_fps"
         private const val KEY_CODEC = "settings_codec"
         private const val KEY_BITRATE_MODE = "settings_bitrate_mode"

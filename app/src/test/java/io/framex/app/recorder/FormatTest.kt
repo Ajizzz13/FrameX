@@ -58,6 +58,7 @@ class FormatTest {
         val stamp = 1_700_000_000_000L
         val zone = TimeZone.getTimeZone("UTC")
         assertEquals("rec_20231114_221320.mp4", recordingFileName(stamp, zone))
+        assertEquals("rec_20231114_221320_p2.mp4", recordingFileName(stamp, zone, partIndex = 2))
         assertEquals("replay_20231114_221320.mp4", replayFileName(stamp, zone))
         assertEquals("rec_20231114_221320.mp4", fileNameOf("/storage/emulated/0/rec_20231114_221320.mp4"))
         assertEquals("fallback", fileNameOf("fallback"))

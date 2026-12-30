@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <memory>
 #include <mutex>
+#include <vector>
 
 // Low-latency microphone capture backed by Oboe (AAudio on API 29+).
 // AudioPlaybackCaptureConfiguration is a platform Java API, so internal audio
@@ -33,9 +34,12 @@ private:
     std::shared_ptr<oboe::AudioStream> stream_;
     jobject sink_ = nullptr;
     jmethodID onPcm_ = nullptr;
+    jmethodID onPcmDirect_ = nullptr;
+    jobject directBuffer_ = nullptr;
+    std::vector<int16_t> directScratch_;
+    int32_t directBufferBytes_ = 0;
     JavaVM* vm_ = nullptr;
     std::atomic<bool> running_{false};
     int sampleRate_ = 48000;
     int channels_ = 2;
-    int64_t framesEmitted_ = 0;
 };

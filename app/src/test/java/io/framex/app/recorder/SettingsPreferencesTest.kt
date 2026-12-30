@@ -37,6 +37,7 @@ class SettingsPreferencesTest {
         val store = SettingsPreferences(prefs)
         val expected = RecordingSettings(
             resolution = ResolutionOption.NATIVE,
+            orientation = OrientationOption.LANDSCAPE,
             fps = FpsOption.F90,
             codec = CodecOption.HEVC,
             bitrateMode = BitrateModeOption.CBR,
@@ -61,6 +62,7 @@ class SettingsPreferencesTest {
         RecorderRepository.updateSettings {
             it.copy(
                 resolution = ResolutionOption.P720,
+                orientation = OrientationOption.PORTRAIT,
                 fps = FpsOption.F60,
                 thermalProtection = false,
             )
@@ -68,6 +70,7 @@ class SettingsPreferencesTest {
 
         val reloaded = store.load()
         assertEquals(ResolutionOption.P720, reloaded.resolution)
+        assertEquals(OrientationOption.PORTRAIT, reloaded.orientation)
         assertEquals(FpsOption.F60, reloaded.fps)
         assertEquals(false, reloaded.thermalProtection)
 
