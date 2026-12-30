@@ -20,6 +20,7 @@ import androidx.core.view.WindowCompat
 import io.framex.app.recorder.EventKind
 import io.framex.app.recorder.RecorderRepository
 import io.framex.app.recorder.RecordingService
+import io.framex.app.recorder.SettingsPreferences
 import io.framex.app.ui.FrameXTheme
 import io.framex.app.ui.LocalFrameXColors
 import io.framex.app.ui.RecorderScreen
@@ -32,9 +33,9 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         window.isNavigationBarContrastEnforced = false
-        themePreferences = ThemePreferences(
-            getSharedPreferences(ThemePreferences.PREFS_NAME, Context.MODE_PRIVATE),
-        )
+        val prefs = getSharedPreferences(ThemePreferences.PREFS_NAME, Context.MODE_PRIVATE)
+        themePreferences = ThemePreferences(prefs)
+        RecorderRepository.attachPreferences(SettingsPreferences(prefs))
         setContent {
             val context = this@MainActivity
             var themeMode by remember { mutableStateOf(themePreferences.load()) }

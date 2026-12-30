@@ -67,6 +67,7 @@
     <string name="event_kind_error">Issue</string>
     <string name="event_detail_frames_dropped">%1$d frames skipped to hold the target frame rate.</string>
     <string name="event_detail_refresh_applied">Virtual display at %1$d Hz.</string>
+    <string name="event_detail_refresh_default">Virtual display uses the standard system path.</string>
     <string name="event_detail_refresh_fallback">Refresh rate request was not applied. Using the system default.</string>
     <string name="event_detail_refresh_legacy">Fixed refresh rates need Android 14 or newer. Using the system default.</string>
 

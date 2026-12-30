@@ -282,7 +282,11 @@ class RecordingService : Service() {
             val stamp = System.currentTimeMillis()
             outputFileName = recordingFileName(stamp)
             val outputFile = File(directory, outputFileName)
-            val configJson = settings.toConfigJson(directory.absolutePath, outputFile.absolutePath)
+            // Rust's fixed fps_mode drops already-encoded inter-frames in frame_pacing.rs,
+            // breaking the H.264/HEVC reference chain and causing liquid/smearing corruption.
+            // Pass "auto" so every encoded frame reaches the muxer intact.
+            val configJson = settings.copy(fps = FpsOption.AUTO)
+                .toConfigJson(directory.absolutePath, outputFile.absolutePath)
             val newHandle = try {
                 FrameXNative.nativeInit(configJson)
             } catch (t: Throwable) {
@@ -347,6 +351,14 @@ class RecordingService : Service() {
         size: CaptureSize,
         surface: Surface,
     ): VirtualDisplay {
+        if (settings.refreshRate.isAuto) {
+            val display = createLegacyVirtualDisplay(projection, size, surface)
+            RecorderRepository.addEvent(
+                EventKind.DISPLAY_REFRESH,
+                getString(R.string.event_detail_refresh_default),
+            )
+            return display
+        }
         val desiredHz = resolveVirtualDisplayRefreshRate(
             settings.refreshRate,
             displayPeakRefreshRateHz(),
@@ -392,12 +404,10 @@ class RecordingService : Service() {
             return fallback
         }
         val display = createLegacyVirtualDisplay(projection, size, surface)
-        if (!settings.refreshRate.isAuto) {
-            RecorderRepository.addEvent(
-                EventKind.DISPLAY_REFRESH,
-                getString(R.string.event_detail_refresh_legacy),
-            )
-        }
+        RecorderRepository.addEvent(
+            EventKind.DISPLAY_REFRESH,
+            getString(R.string.event_detail_refresh_legacy),
+        )
         return display
     }
 
@@ -528,12 +538,23 @@ class RecordingService : Service() {
                     MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR
                 }
                 val frameRate = resolvedEncoderFrameRate()
+                val peakHz = displayPeakRefreshRateHz()
+                val activeDisplayHz = if (settings.refreshRate.isAuto) {
+                    peakHz
+                } else {
+                    resolveVirtualDisplayRefreshRate(settings.refreshRate, peakHz)
+                }
                 val format = MediaFormat.createVideoFormat(mime, size.width, size.height).apply {
                     setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
                     setInteger(MediaFormat.KEY_BIT_RATE, settings.bitrateKbps * 1000)
                     setInteger(MediaFormat.KEY_FRAME_RATE, frameRate)
                     setInteger(MediaFormat.KEY_OPERATING_RATE, frameRate)
                     setInteger(MediaFormat.KEY_PRIORITY, 0)
+                    // Only cap raw input frames pre-encode when the VirtualDisplay runs faster than
+                    // the chosen FPS target, avoiding jitter drops when Hz matches or is below FPS.
+                    if (!settings.fps.isAuto && activeDisplayHz > settings.fps.hintFps + 1f) {
+                        setFloat(MAX_FPS_TO_ENCODER_KEY, settings.fps.hintFps.toFloat())
+                    }
                     // Avoid KEY_LATENCY=1 so MediaTek/C2 encoders can pipeline freely without stalling input fences.
                     setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
                     setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0)
@@ -1328,6 +1349,7 @@ class RecordingService : Service() {
         private const val DRAIN_MAX_SAMPLES = 4_800
         private const val THERMAL_POLL_INTERVAL_MS = 2_000L
         private const val EOS_TIMEOUT_MS = 700L
+        private const val MAX_FPS_TO_ENCODER_KEY = "max-fps-to-encoder"
 
         fun startIntent(
             context: Context,

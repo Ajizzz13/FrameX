@@ -17,14 +17,37 @@ object RecorderRepository {
     private val _state = MutableStateFlow(RecorderUiState())
     val state: StateFlow<RecorderUiState> = _state.asStateFlow()
 
-    fun updateSettings(transform: (RecordingSettings) -> RecordingSettings) {
+    @Volatile
+    private var settingsPreferences: SettingsPreferences? = null
+
+    fun attachPreferences(preferences: SettingsPreferences) {
+        settingsPreferences = preferences
         _state.update { current ->
             if (current.canEditSettings) {
-                current.copy(settings = transform(current.settings).sanitized())
+                current.copy(settings = preferences.load())
             } else {
                 current
             }
         }
+    }
+
+    internal fun detachPreferences() {
+        settingsPreferences = null
+    }
+
+    fun updateSettings(transform: (RecordingSettings) -> RecordingSettings) {
+        var persisted: RecordingSettings? = null
+        _state.update { current ->
+            if (current.canEditSettings) {
+                val next = transform(current.settings).sanitized()
+                persisted = next
+                current.copy(settings = next)
+            } else {
+                persisted = null
+                current
+            }
+        }
+        persisted?.let { settingsPreferences?.save(it) }
     }
 
     fun loadSettings(settings: RecordingSettings) {
