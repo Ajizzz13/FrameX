@@ -528,19 +528,13 @@ class RecordingService : Service() {
                     setInteger(MediaFormat.KEY_FRAME_RATE, frameRate)
                     setInteger(MediaFormat.KEY_OPERATING_RATE, frameRate)
                     setInteger(MediaFormat.KEY_PRIORITY, 0)
-                    setInteger(MediaFormat.KEY_LATENCY, 1)
-                    setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
+                    // Avoid KEY_LATENCY=1 so MediaTek/C2 encoders can pipeline freely without stalling input fences.
+                    setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
                     setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0)
                     setInteger(MediaFormat.KEY_BITRATE_MODE, resolvedMode)
                 }
                 val codecThread = HandlerThread("framex-video-$label").also { it.start() }
                 thread = codecThread
-                runCatching {
-                    Process.setThreadPriority(
-                        codecThread.threadId,
-                        Process.THREAD_PRIORITY_DISPLAY,
-                    )
-                }
                 val codec = MediaCodec.createByCodecName(info.name)
                 createdCodec = codec
                 codecMime = mime

@@ -37,3 +37,7 @@ build/
 # Operating system clutter
 .DS_Store
 Thumbs.db
+
+# Local diagnostic logs and uploaded attachments
+/public/assets/aistudio/
+*.log
