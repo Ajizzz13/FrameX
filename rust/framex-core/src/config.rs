@@ -263,8 +263,10 @@ mod tests {
 
     #[test]
     fn defaults_match_product_baseline() {
-        let mut config = RecordingConfig::default();
-        config.output_dir = "/tmp/framex-default".to_string();
+        let config = RecordingConfig {
+            output_dir: "/tmp/framex-default".to_string(),
+            ..RecordingConfig::default()
+        };
         let cfg = config.validate().unwrap();
         assert_eq!(cfg.resolution, Resolution::P1080);
         assert_eq!(cfg.fps_mode, FpsMode::Auto);

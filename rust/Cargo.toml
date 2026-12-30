@@ -11,8 +11,6 @@ members = [
 version = "1.0.0"
 edition = "2021"
 license = "MIT"
-authors = ["FrameX contributors"]
-repository = "https://github.com/Ajizzz13/FrameX"
 
 [workspace.dependencies]
 serde = { version = "1.0", features = ["derive"] }

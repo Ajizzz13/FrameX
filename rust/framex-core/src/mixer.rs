@@ -49,8 +49,8 @@ impl AudioMixer {
     }
 
     fn push_pcm(queue: &mut VecDeque<i16>, data: &[u8]) {
-        for chunk in data.chunks_exact(2) {
-            queue.push_back(i16::from_le_bytes([chunk[0], chunk[1]]));
+        for chunk in data.as_chunks::<2>().0 {
+            queue.push_back(i16::from_le_bytes(*chunk));
         }
         Self::trim(queue);
     }

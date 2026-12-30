@@ -10,11 +10,10 @@ android {
     namespace = "io.framex.app"
     compileSdk = 35
 
+    ndkVersion = "26.1.10909125"
     val ndkHome = System.getenv("ANDROID_NDK_HOME") ?: System.getenv("ANDROID_NDK_ROOT")
     if (!ndkHome.isNullOrBlank()) {
         ndkPath = ndkHome
-    } else {
-        ndkVersion = "26.1.10909125"
     }
 
     defaultConfig {

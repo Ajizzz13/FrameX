@@ -38,7 +38,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 fn session_for(handle: jlong) -> Option<SessionHandle> {
-    lock(sessions()).get(&(handle as i64)).cloned()
+    lock(sessions()).get(&handle).cloned()
 }
 
 fn java_string(env: &mut JNIEnv, value: &JString) -> Result<String, String> {
@@ -48,9 +48,7 @@ fn java_string(env: &mut JNIEnv, value: &JString) -> Result<String, String> {
 }
 
 fn callback_for(handle: jlong) -> Option<GlobalRef> {
-    lock(callbacks())
-        .get(&(handle as i64))
-        .map(|entry| entry.0.clone())
+    lock(callbacks()).get(&handle).map(|entry| entry.0.clone())
 }
 
 fn clear_pending_exception(env: &mut JNIEnv) {
@@ -124,7 +122,7 @@ pub extern "system" fn Java_io_framex_app_bridge_FrameXNative_nativeInit<'local>
         Ok(handle)
     })();
     match result {
-        Ok(handle) => handle as jlong,
+        Ok(handle) => handle,
         Err(message) => {
             let _ = env.throw_new("java/lang/IllegalStateException", message);
             0
@@ -177,7 +175,7 @@ pub extern "system" fn Java_io_framex_app_bridge_FrameXNative_nativeRelease<'loc
     _this: JObject<'local>,
     handle: jlong,
 ) {
-    let key = handle as i64;
+    let key = handle;
     lock(callbacks()).remove(&key);
     lock(sessions()).remove(&key);
 }
@@ -302,7 +300,7 @@ pub extern "system" fn Java_io_framex_app_bridge_FrameXNative_nativeSetCallback<
     handle: jlong,
     callback: JObject<'local>,
 ) {
-    let key = handle as i64;
+    let key = handle;
     if callback.is_null() {
         lock(callbacks()).remove(&key);
         return;

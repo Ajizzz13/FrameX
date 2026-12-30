@@ -895,7 +895,7 @@ mod tests {
         let stats = session.get_stats(0);
         assert_eq!(stats.frames_encoded, kept as u64);
         assert_eq!(stats.frames_dropped, dropped as u64);
-        assert!(kept >= 22 && kept <= 27, "kept {kept}");
+        assert!((22..=27).contains(&kept), "kept {kept}");
         assert!(dropped > 15);
         session.finish(1_000).unwrap();
 
