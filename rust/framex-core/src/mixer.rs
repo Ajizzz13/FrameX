@@ -53,7 +53,7 @@ impl SourceTrack {
     fn trim_to_cap(&mut self) {
         if self.queue.len() > MAX_QUEUED_SAMPLES {
             let mut overflow = self.queue.len() - MAX_QUEUED_SAMPLES;
-            if overflow % CHANNELS != 0 {
+            if !overflow.is_multiple_of(CHANNELS) {
                 overflow += 1;
             }
             let overflow = overflow.min(self.queue.len());
@@ -103,9 +103,8 @@ impl SourceTrack {
         }
         let Some(ts) = pts_us else {
             // Un-timestamped path (unit tests / legacy callers).
-            for chunk in data.chunks_exact(2) {
-                self.queue
-                    .push_back(i16::from_le_bytes([chunk[0], chunk[1]]));
+            for chunk in data.as_chunks::<2>().0 {
+                self.queue.push_back(i16::from_le_bytes(*chunk));
             }
             self.trim_to_cap();
             return;
@@ -176,9 +175,8 @@ impl SourceTrack {
         if remaining_frames > 0 {
             let byte_offset = start_frame * CHANNELS * 2;
             let sample_bytes = &data[byte_offset..byte_offset + remaining_frames * CHANNELS * 2];
-            for chunk in sample_bytes.chunks_exact(2) {
-                self.queue
-                    .push_back(i16::from_le_bytes([chunk[0], chunk[1]]));
+            for chunk in sample_bytes.as_chunks::<2>().0 {
+                self.queue.push_back(i16::from_le_bytes(*chunk));
             }
             if let Some(exp) = self.next_expected_pts_us.as_mut() {
                 *exp += frames_to_us(remaining_frames);
