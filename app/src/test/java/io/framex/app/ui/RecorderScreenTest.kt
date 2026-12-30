@@ -134,15 +134,21 @@ class RecorderScreenTest {
         setScreen(ThemeMode.DARK)
 
         compose.onNodeWithText("01:05").assertIsDisplayed()
-        compose.onNodeWithText(context.getString(R.string.hero_thermal_warning)).assertIsDisplayed()
+        compose.onNodeWithText(context.getString(R.string.hero_thermal_warning))
+            .performScrollTo()
+            .assertIsDisplayed()
         compose.onNodeWithText(context.getString(R.string.setup_locked_hint))
             .performScrollTo()
             .assertIsDisplayed()
 
-        compose.onNodeWithText(context.getString(R.string.button_stop)).performClick()
+        compose.onNodeWithText(context.getString(R.string.button_stop))
+            .performScrollTo()
+            .performClick()
         assertEquals(1, stopClicks)
 
-        compose.onNodeWithText(context.getString(R.string.button_save_replay)).performClick()
+        compose.onNodeWithText(context.getString(R.string.button_save_replay))
+            .performScrollTo()
+            .performClick()
         assertEquals(1, replayClicks)
 
         clickText("720p")
@@ -151,16 +157,23 @@ class RecorderScreenTest {
         RecorderRepository.setSavingReplay(true)
         compose.waitForIdle()
         compose.onNodeWithText(context.getString(R.string.button_save_replay_busy))
+            .performScrollTo()
             .assertIsDisplayed()
             .performClick()
         assertEquals(1, replayClicks)
 
         RecorderRepository.onReplaySaved("/tmp/replay_0001.mp4")
         compose.waitForIdle()
-        compose.onNodeWithText("Replay saved: replay_0001.mp4").assertIsDisplayed()
+        compose.onNodeWithText("Replay saved: replay_0001.mp4")
+            .performScrollTo()
+            .assertIsDisplayed()
         assertEquals(RecorderPhase.RECORDING, RecorderRepository.state.value.phase)
-        compose.onNodeWithText(context.getString(R.string.button_stop)).assertIsDisplayed()
-        compose.onNodeWithContentDescription("Theme: Dark").assertIsDisplayed()
+        compose.onNodeWithText(context.getString(R.string.button_stop))
+            .performScrollTo()
+            .assertIsDisplayed()
+        compose.onNodeWithContentDescription("Theme: Dark")
+            .performScrollTo()
+            .assertIsDisplayed()
     }
 
     @Test
@@ -171,12 +184,16 @@ class RecorderScreenTest {
 
         compose.onNodeWithText(context.getString(R.string.hero_phase_error)).assertIsDisplayed()
         compose.onNodeWithText(message).performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText(context.getString(R.string.button_start)).assertIsDisplayed()
+        compose.onNodeWithText(context.getString(R.string.button_start))
+            .performScrollTo()
+            .assertIsDisplayed()
 
         clickText(context.getString(R.string.error_dismiss))
         assertEquals(RecorderPhase.IDLE, RecorderRepository.state.value.phase)
         assertNull(RecorderRepository.state.value.errorMessage)
-        compose.onNodeWithText(context.getString(R.string.hero_phase_idle)).assertIsDisplayed()
+        compose.onNodeWithText(context.getString(R.string.hero_phase_idle))
+            .performScrollTo()
+            .assertIsDisplayed()
         compose.onNodeWithText(message).assertDoesNotExist()
 
         assertTrue(RecorderRepository.state.value.canEditSettings)
