@@ -617,7 +617,7 @@ impl Session {
                 }
             }
         }
-        if let Some(worker) = self.muxer.take() {
+        if let Some(mut worker) = self.muxer.take() {
             if let Some(err) = worker.peek_error() {
                 if !self.fatal {
                     self.fail(err);
