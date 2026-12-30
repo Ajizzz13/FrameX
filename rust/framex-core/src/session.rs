@@ -569,7 +569,9 @@ impl Session {
             Some(vec) => vec,
             None => slice,
         };
-        if self.state != SessionState::Recording || data_ref.is_empty() || !self.config.audio_enabled
+        if self.state != SessionState::Recording
+            || data_ref.is_empty()
+            || !self.config.audio_enabled
         {
             return false;
         }
@@ -955,9 +957,9 @@ mod tests {
                             let tsize =
                                 u32::from_be_bytes(traf[t..t + 4].try_into().unwrap()) as usize;
                             if &traf[t + 4..t + 8] == b"trun" {
-                                total += u32::from_be_bytes(
-                                    traf[t + 12..t + 16].try_into().unwrap(),
-                                ) as usize;
+                                total +=
+                                    u32::from_be_bytes(traf[t + 12..t + 16].try_into().unwrap())
+                                        as usize;
                             }
                             t += tsize;
                         }

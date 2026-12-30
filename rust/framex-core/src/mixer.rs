@@ -104,7 +104,8 @@ impl SourceTrack {
         let Some(ts) = pts_us else {
             // Un-timestamped path (unit tests / legacy callers).
             for chunk in data.chunks_exact(2) {
-                self.queue.push_back(i16::from_le_bytes([chunk[0], chunk[1]]));
+                self.queue
+                    .push_back(i16::from_le_bytes([chunk[0], chunk[1]]));
             }
             self.trim_to_cap();
             return;
@@ -176,7 +177,8 @@ impl SourceTrack {
             let byte_offset = start_frame * CHANNELS * 2;
             let sample_bytes = &data[byte_offset..byte_offset + remaining_frames * CHANNELS * 2];
             for chunk in sample_bytes.chunks_exact(2) {
-                self.queue.push_back(i16::from_le_bytes([chunk[0], chunk[1]]));
+                self.queue
+                    .push_back(i16::from_le_bytes([chunk[0], chunk[1]]));
             }
             if let Some(exp) = self.next_expected_pts_us.as_mut() {
                 *exp += frames_to_us(remaining_frames);
@@ -287,7 +289,11 @@ impl AudioMixer {
             return;
         }
 
-        let mic_len = if self.mic.enabled { self.mic.queue.len() } else { 0 };
+        let mic_len = if self.mic.enabled {
+            self.mic.queue.len()
+        } else {
+            0
+        };
         let internal_len = if self.internal.enabled {
             self.internal.queue.len()
         } else {
