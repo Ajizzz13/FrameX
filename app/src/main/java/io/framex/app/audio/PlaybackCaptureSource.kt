@@ -27,7 +27,7 @@ class PlaybackCaptureSource(
     @Volatile
     private var worker: Thread? = null
 
-    private data class Capture(record: AudioRecord, stereo: Boolean)
+    private data class Capture(val record: AudioRecord, val stereo: Boolean)
 
     @SuppressLint("MissingPermission") // Caller verifies RECORD_AUDIO before starting capture.
     fun start(): Boolean {

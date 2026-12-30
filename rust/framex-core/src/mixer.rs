@@ -158,8 +158,8 @@ mod tests {
         assert!(mixer.drain_mixed(8).is_empty());
         mixer.push(true, &bytes(&[1_234, 4_321]));
         // A single enabled source passes through without waiting.
-        assert_eq!(mixer.drain_mixed(2), vec![1_234]);
-        assert_eq!(mixer.drain_mixed(2), vec![4_321]);
+        assert_eq!(mixer.drain_mixed(2), vec![1_234, 4_321]);
+        assert!(mixer.drain_mixed(2).is_empty());
 
         let mut mixer = AudioMixer::new(false, true);
         mixer.push(true, &bytes(&[9, 9]));
