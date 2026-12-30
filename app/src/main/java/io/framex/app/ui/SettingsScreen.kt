@@ -96,7 +96,13 @@ fun SettingsScreen(
                 options = ResolutionOption.entries,
                 selected = settings.resolution,
                 enabled = editable,
-                optionText = { option -> option.label },
+                optionText = { option ->
+                    if (option == ResolutionOption.NATIVE) {
+                        stringResource(R.string.option_native)
+                    } else {
+                        option.label
+                    }
+                },
                 onSelect = { option ->
                     RecorderRepository.updateSettings { it.copy(resolution = option) }
                 },
@@ -291,11 +297,16 @@ private fun BitrateTargetSection(
         )
 
         if (bitrateAuto) {
+            val resolutionLabel = if (resolution == ResolutionOption.NATIVE) {
+                stringResource(R.string.option_native)
+            } else {
+                resolution.label
+            }
             Text(
                 text = stringResource(
                     R.string.bitrate_auto_hint,
                     formatBitrate(resolution.defaultBitrateKbps),
-                    resolution.label,
+                    resolutionLabel,
                 ),
                 style = FrameXType.caption,
                 color = colors.inkMuted,

@@ -465,7 +465,11 @@ class RecordingService : Service() {
         val safeHeight = realHeight.coerceAtLeast(2)
         val longSide = max(safeWidth, safeHeight)
         val targetLong = settings.resolution.targetLongSide
-        val scale = min(1.0, targetLong.toDouble() / longSide.toDouble())
+        val scale = if (targetLong == null) {
+            1.0
+        } else {
+            min(1.0, targetLong.toDouble() / longSide.toDouble())
+        }
         val width = makeEven((safeWidth * scale).roundToInt())
         val height = makeEven((safeHeight * scale).roundToInt())
         val density = (resources.displayMetrics.densityDpi * scale).roundToInt().coerceAtLeast(120)

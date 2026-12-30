@@ -103,6 +103,9 @@ class RecorderScreenTest {
 
         clickTab(R.string.nav_settings)
 
+        clickText("Native")
+        assertEquals(ResolutionOption.NATIVE, RecorderRepository.state.value.settings.resolution)
+
         clickText("720p")
         assertEquals(ResolutionOption.P720, RecorderRepository.state.value.settings.resolution)
 

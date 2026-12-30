@@ -92,6 +92,7 @@
     <string name="notif_action_replay">Save replay</string>
 
     <string name="option_auto">Auto</string>
+    <string name="option_native">Native</string>
     <string name="header_subtitle">Screen recorder</string>
     <string name="hero_setup_summary">%1$s, %2$s, %3$s, %4$s, %5$s, %6$s</string>
     <string name="stats_waiting">Waiting for the first frame...</string>

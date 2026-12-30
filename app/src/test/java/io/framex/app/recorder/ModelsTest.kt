@@ -149,4 +149,15 @@ class ModelsTest {
         assertEquals(MAX_BITRATE_KBPS, tooHigh.manualBitrateKbps)
         assertEquals(MAX_BITRATE_KBPS, tooHigh.bitrateKbps)
     }
+
+    @Test
+    fun nativeResolutionUsesFullDisplayAndMapsToSupportedNativeConfig() {
+        assertEquals(ResolutionOption.NATIVE, ResolutionOption.fromKey("native"))
+        assertNull(ResolutionOption.NATIVE.targetLongSide)
+        val settings = RecordingSettings(resolution = ResolutionOption.NATIVE, bitrateAuto = true)
+        val json = JSONObject(settings.toConfigJson("/tmp", "/tmp/a.mp4"))
+        assertEquals("1080p", json.getString("resolution"))
+        assertEquals(0, json.getInt("bitrate_kbps"))
+        assertEquals(8_000, settings.bitrateKbps)
+    }
 }

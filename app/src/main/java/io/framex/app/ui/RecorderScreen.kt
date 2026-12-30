@@ -580,7 +580,11 @@ private fun phaseLabel(phase: RecorderPhase): String = when (phase) {
 
 @Composable
 private fun setupSummary(settings: RecordingSettings): String {
-    val resolution = settings.resolution.label
+    val resolution = if (settings.resolution == ResolutionOption.NATIVE) {
+        stringResource(R.string.option_native)
+    } else {
+        settings.resolution.label
+    }
     val fps = if (settings.fps.isAuto) {
         stringResource(R.string.option_auto)
     } else {

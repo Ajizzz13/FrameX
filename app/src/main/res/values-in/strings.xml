@@ -92,6 +92,7 @@
     <string name="notif_action_replay">Simpan replay</string>
 
     <string name="option_auto">Otomatis</string>
+    <string name="option_native">Native</string>
     <string name="header_subtitle">Perekam layar</string>
     <string name="hero_setup_summary">%1$s, %2$s, %3$s, %4$s, %5$s, %6$s</string>
     <string name="stats_waiting">Menunggu frame pertama...</string>

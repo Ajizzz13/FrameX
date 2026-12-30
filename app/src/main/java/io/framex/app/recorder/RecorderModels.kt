@@ -6,11 +6,13 @@ import kotlin.math.roundToInt
 enum class ResolutionOption(
     val key: String,
     val label: String,
-    val targetLongSide: Int,
+    val targetLongSide: Int?,
+    val nativeConfigKey: String,
     val defaultBitrateKbps: Int,
 ) {
-    P720("720p", "720p", 1280, 4500),
-    P1080("1080p", "1080p", 1920, 8000);
+    P720("720p", "720p", 1280, "720p", 4500),
+    P1080("1080p", "1080p", 1920, "1080p", 8000),
+    NATIVE("native", "Native", null, "1080p", 8000);
 
     companion object {
         fun fromKey(key: String?): ResolutionOption = entries.firstOrNull { it.key == key } ?: P1080
@@ -139,7 +141,7 @@ data class RecordingSettings(
             .put("enabled", replayEnabled)
             .put("seconds", replaySeconds.coerceIn(15, 60))
         return JSONObject()
-            .put("resolution", resolution.key)
+            .put("resolution", resolution.nativeConfigKey)
             .put("fps_mode", fps.key)
             .put("codec", codec.key)
             .put("bitrate_mode", bitrateMode.key)
