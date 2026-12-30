@@ -127,26 +127,21 @@ impl MuxWorker {
         let handle = std::thread::Builder::new()
             .name("framex-mux".to_string())
             .spawn(move || {
-                loop {
-                    match receiver.recv() {
-                        Ok(MuxCommand::Sample(sample)) => {
-                            if let Err(err) = write_mux_sample(&mut writer, &sample) {
-                                if let Ok(mut slot) = worker_error.lock() {
-                                    if slot.is_none() {
-                                        *slot = Some(format!("cannot write sample: {err}"));
-                                    }
-                                }
-                                // Drain until Finish so the sender never blocks and
-                                // queued samples are discarded after a write failure.
-                                while let Ok(command) = receiver.recv() {
-                                    if matches!(command, MuxCommand::Finish) {
-                                        break;
-                                    }
-                                }
+                while let Ok(MuxCommand::Sample(sample)) = receiver.recv() {
+                    if let Err(err) = write_mux_sample(&mut writer, &sample) {
+                        if let Ok(mut slot) = worker_error.lock() {
+                            if slot.is_none() {
+                                *slot = Some(format!("cannot write sample: {err}"));
+                            }
+                        }
+                        // Drain until Finish so the sender never blocks and
+                        // queued samples are discarded after a write failure.
+                        while let Ok(command) = receiver.recv() {
+                            if matches!(command, MuxCommand::Finish) {
                                 break;
                             }
                         }
-                        Ok(MuxCommand::Finish) | Err(_) => break,
+                        break;
                     }
                 }
                 if let Err(err) = writer.flush() {
