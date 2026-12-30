@@ -28,6 +28,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -51,6 +52,7 @@ import io.framex.app.recorder.RecorderRepository
 import io.framex.app.recorder.RecorderStats
 import io.framex.app.recorder.RecorderUiState
 import io.framex.app.recorder.RecordingSettings
+import io.framex.app.recorder.ResolutionOption
 import io.framex.app.recorder.formatBitrate
 import io.framex.app.recorder.formatBuffer
 import io.framex.app.recorder.formatClock
@@ -77,41 +79,46 @@ fun RecorderScreen(
 
     val horizontalCutout = WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)
 
-    Column(
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
             .background(colors.canvas),
     ) {
-        HeaderTile(themeMode = themeMode, onCycleTheme = onCycleTheme)
+        val metrics = frameXMetricsForWidth(maxWidth)
+        CompositionLocalProvider(LocalFrameXMetrics provides metrics) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                HeaderTile(themeMode = themeMode, onCycleTheme = onCycleTheme)
 
-        Box(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .windowInsetsPadding(horizontalCutout),
-        ) {
-            when (selectedTab) {
-                RecorderTab.RECORD -> RecordTabContent(
-                    state = state,
-                    onStart = onStart,
-                    onStop = onStop,
-                    onSaveReplay = onSaveReplay,
-                    onOpenGallery = { selectedTab = RecorderTab.GALLERY },
-                    onOpenSettings = { selectedTab = RecorderTab.SETTINGS },
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .windowInsetsPadding(horizontalCutout),
+                ) {
+                    when (selectedTab) {
+                        RecorderTab.RECORD -> RecordTabContent(
+                            state = state,
+                            onStart = onStart,
+                            onStop = onStop,
+                            onSaveReplay = onSaveReplay,
+                            onOpenGallery = { selectedTab = RecorderTab.GALLERY },
+                            onOpenSettings = { selectedTab = RecorderTab.SETTINGS },
+                        )
+
+                        RecorderTab.GALLERY -> GalleryScreen(
+                            refreshSignal = "${state.lastOutputName.orEmpty()}|${state.lastReplayName.orEmpty()}",
+                        )
+
+                        RecorderTab.SETTINGS -> SettingsScreen(state = state)
+                    }
+                }
+
+                FrameXBottomBar(
+                    selectedTab = selectedTab,
+                    onSelectTab = { selectedTab = it },
                 )
-
-                RecorderTab.GALLERY -> GalleryScreen(
-                    refreshSignal = "${state.lastOutputName.orEmpty()}|${state.lastReplayName.orEmpty()}",
-                )
-
-                RecorderTab.SETTINGS -> SettingsScreen(state = state)
             }
         }
-
-        FrameXBottomBar(
-            selectedTab = selectedTab,
-            onSelectTab = { selectedTab = it },
-        )
     }
 }
 
@@ -138,12 +145,13 @@ private fun RecordTabContent(
             onSaveReplay = onSaveReplay,
         )
 
+        val metrics = LocalFrameXMetrics.current
         state.errorMessage?.let { message ->
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(colors.canvas)
-                    .padding(horizontal = Space.lg, vertical = Space.lg),
+                    .padding(horizontal = metrics.screenPaddingH, vertical = metrics.sectionGap),
             ) {
                 ErrorCard(message = message)
             }
@@ -164,11 +172,12 @@ private fun QuickLinksTile(
     onOpenSettings: () -> Unit,
 ) {
     val colors = LocalFrameXColors.current
+    val metrics = LocalFrameXMetrics.current
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxWidth()
             .background(colors.canvas)
-            .padding(horizontal = Space.lg, vertical = Space.lg),
+            .padding(horizontal = metrics.screenPaddingH, vertical = metrics.sectionGap),
     ) {
         if (maxWidth < 400.dp) {
             Column(verticalArrangement = Arrangement.spacedBy(Space.sm)) {
@@ -241,11 +250,12 @@ private fun HeroTile(
     val showTimer = phase == RecorderPhase.STARTING ||
         phase == RecorderPhase.RECORDING ||
         phase == RecorderPhase.STOPPING
+    val metrics = LocalFrameXMetrics.current
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .background(colors.hero)
-            .padding(horizontal = Space.lg, vertical = Space.xl),
+            .padding(horizontal = metrics.screenPaddingH, vertical = metrics.screenPaddingV),
     ) {
         if (showTimer) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -267,7 +277,7 @@ private fun HeroTile(
             Spacer(Modifier.height(Space.xs))
             Text(
                 text = formatDuration(stats?.uptimeMs ?: 0L),
-                style = FrameXType.heroDisplay,
+                style = metrics.heroDisplayStyle,
                 color = colors.onDark,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -288,7 +298,7 @@ private fun HeroTile(
                 } else {
                     stringResource(R.string.hero_phase_idle)
                 },
-                style = FrameXType.displayLg,
+                style = metrics.screenTitleStyle,
                 color = colors.onDark,
                 modifier = Modifier.semantics { heading() },
             )
@@ -511,15 +521,16 @@ private fun PrimaryActionButton(
 @Composable
 private fun EventLogTile(events: List<RecorderEvent>) {
     val colors = LocalFrameXColors.current
+    val metrics = LocalFrameXMetrics.current
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .background(colors.event)
-            .padding(horizontal = Space.lg, vertical = Space.xl),
+            .padding(horizontal = metrics.screenPaddingH, vertical = metrics.screenPaddingV),
     ) {
         Text(
             text = stringResource(R.string.event_log_title),
-            style = FrameXType.displayLg,
+            style = metrics.screenTitleStyle,
             color = colors.onDark,
             modifier = Modifier.semantics { heading() },
         )

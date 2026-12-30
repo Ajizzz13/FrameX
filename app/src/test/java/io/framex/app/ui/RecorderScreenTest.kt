@@ -157,6 +157,16 @@ class RecorderScreenTest {
         clickText(context.getString(R.string.replay_toggle_title))
         assertEquals(replayBefore, RecorderRepository.state.value.settings.replayEnabled)
         compose.onNodeWithText("30s").performScrollTo().assertIsDisplayed()
+
+        assertTrue(RecorderRepository.state.value.settings.thermalProtection)
+        clickText(context.getString(R.string.thermal_toggle_title))
+        assertFalse(RecorderRepository.state.value.settings.thermalProtection)
+        compose.onNodeWithText(context.getString(R.string.thermal_off_note))
+            .performScrollTo()
+            .assertIsDisplayed()
+
+        clickText(context.getString(R.string.thermal_toggle_title))
+        assertTrue(RecorderRepository.state.value.settings.thermalProtection)
     }
 
     @Test

@@ -143,6 +143,7 @@ class RecordingService : Service() {
     private var captureWidth: Int = 0
     private var captureHeight: Int = 0
     private var appliedBitrateKbps: Int = 0
+    private var appliedBitrateMode: Int = MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR
     private var lastFramesDropped: Long = 0L
     private var lastThermalWarning: Boolean = false
     private var lastThermalPollMs: Long = 0L
@@ -305,6 +306,7 @@ class RecordingService : Service() {
             }
             if (stopStarted.get()) return
             appliedBitrateKbps = settings.bitrateKbps
+            appliedBitrateMode = created.bitrateMode
             val display = createVirtualDisplay(projection, size, created.surface)
             virtualDisplay = display
             acceptVideoSamples = true
@@ -851,7 +853,7 @@ class RecordingService : Service() {
         val sessionHandle = handle
         if (sessionHandle == 0L) return
         val now = SystemClock.elapsedRealtime()
-        if (now - lastThermalPollMs >= THERMAL_POLL_INTERVAL_MS) {
+        if (settings.thermalProtection && now - lastThermalPollMs >= THERMAL_POLL_INTERVAL_MS) {
             lastThermalPollMs = now
             val (status, temperature) = readThermalState()
             runCatching { FrameXNative.nativeReportThermal(sessionHandle, status, temperature) }
@@ -869,7 +871,10 @@ class RecordingService : Service() {
             lastFramesDropped = stats.framesDropped
         }
 
-        if (stats.bitrateCurrentKbps > 0 && stats.bitrateCurrentKbps != appliedBitrateKbps) {
+        if (appliedBitrateMode != MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR &&
+            stats.bitrateCurrentKbps > 0 &&
+            stats.bitrateCurrentKbps != appliedBitrateKbps
+        ) {
             val previous = if (appliedBitrateKbps > 0) appliedBitrateKbps else stats.bitrateTargetKbps
             if (applyBitrate(stats.bitrateCurrentKbps)) {
                 appliedBitrateKbps = stats.bitrateCurrentKbps
@@ -887,13 +892,14 @@ class RecordingService : Service() {
             }
         }
 
-        if (stats.isThermalWarning && !lastThermalWarning) {
+        val showThermalWarning = settings.thermalProtection && stats.isThermalWarning
+        if (showThermalWarning && !lastThermalWarning) {
             RecorderRepository.addEvent(
                 EventKind.THERMAL_WARNING,
                 getString(R.string.event_detail_thermal, thermalLabel(stats)),
             )
         }
-        lastThermalWarning = stats.isThermalWarning
+        lastThermalWarning = showThermalWarning
 
         updateOngoingNotification(stats)
     }
@@ -1316,6 +1322,7 @@ class RecordingService : Service() {
         private const val EXTRA_AUDIO_INTERNAL = "extra_audio_internal"
         private const val EXTRA_REPLAY_ENABLED = "extra_replay_enabled"
         private const val EXTRA_REPLAY_SECONDS = "extra_replay_seconds"
+        private const val EXTRA_THERMAL_PROTECTION = "extra_thermal_protection"
 
         private const val AUDIO_PUMP_INTERVAL_MS = 20L
         private const val DRAIN_MAX_SAMPLES = 4_800
@@ -1342,6 +1349,7 @@ class RecordingService : Service() {
             putExtra(EXTRA_AUDIO_INTERNAL, settings.audioInternal)
             putExtra(EXTRA_REPLAY_ENABLED, settings.replayEnabled)
             putExtra(EXTRA_REPLAY_SECONDS, settings.replaySeconds)
+            putExtra(EXTRA_THERMAL_PROTECTION, settings.thermalProtection)
         }
 
         fun stopIntent(context: Context): Intent =
@@ -1365,6 +1373,7 @@ class RecordingService : Service() {
             audioInternal = intent.getBooleanExtra(EXTRA_AUDIO_INTERNAL, true),
             replayEnabled = intent.getBooleanExtra(EXTRA_REPLAY_ENABLED, true),
             replaySeconds = intent.getIntExtra(EXTRA_REPLAY_SECONDS, 30),
+            thermalProtection = intent.getBooleanExtra(EXTRA_THERMAL_PROTECTION, true),
         ).sanitized()
     }
 }

@@ -48,6 +48,10 @@
     <string name="replay_toggle_desc">Save the last few seconds without stopping the recording.</string>
     <string name="replay_length_label">Replay length</string>
     <string name="seconds_short">%1$ds</string>
+    <string name="thermal_section_title">Device temperature</string>
+    <string name="thermal_toggle_title">Thermal protection</string>
+    <string name="thermal_toggle_desc">Monitor device temperature and lower bitrate in VBR mode when hot.</string>
+    <string name="thermal_off_note">Temperature detection is off. Bitrate will not be reduced due to device heat.</string>
 
     <string name="event_log_title">Event log</string>
     <string name="event_log_empty">No events yet. Start a recording to see encoder, bitrate and replay notes here.</string>

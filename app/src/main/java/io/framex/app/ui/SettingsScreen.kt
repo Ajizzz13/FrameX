@@ -61,6 +61,7 @@ fun SettingsScreen(
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalFrameXColors.current
+    val metrics = LocalFrameXMetrics.current
     val editable = state.canEditSettings
     val settings = state.settings
     Column(
@@ -69,11 +70,11 @@ fun SettingsScreen(
             .background(colors.canvas)
             .imePadding()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = Space.lg, vertical = Space.xl),
+            .padding(horizontal = metrics.screenPaddingH, vertical = metrics.screenPaddingV),
     ) {
         Text(
             text = stringResource(R.string.setup_title),
-            style = FrameXType.displayLg,
+            style = metrics.screenTitleStyle,
             color = colors.ink,
             modifier = Modifier.semantics { heading() },
         )
@@ -86,11 +87,11 @@ fun SettingsScreen(
             )
         }
         state.errorMessage?.let { message ->
-            Spacer(Modifier.height(Space.lg))
+            Spacer(Modifier.height(metrics.sectionGap))
             ErrorCard(message = message)
         }
-        Spacer(Modifier.height(Space.lg))
-        Column(verticalArrangement = Arrangement.spacedBy(Space.lg)) {
+        Spacer(Modifier.height(metrics.sectionGap))
+        Column(verticalArrangement = Arrangement.spacedBy(if (metrics.isCompact) Space.sm else Space.md)) {
             OptionChips(
                 label = stringResource(R.string.resolution_label),
                 options = ResolutionOption.entries,
@@ -182,7 +183,7 @@ fun SettingsScreen(
             )
         }
 
-        Spacer(Modifier.height(Space.xl))
+        Spacer(Modifier.height(metrics.blockGap))
         Column(verticalArrangement = Arrangement.spacedBy(Space.xs)) {
             Text(
                 text = stringResource(R.string.audio_title),
@@ -217,7 +218,7 @@ fun SettingsScreen(
             }
         }
 
-        Spacer(Modifier.height(Space.xl))
+        Spacer(Modifier.height(metrics.blockGap))
         Column(verticalArrangement = Arrangement.spacedBy(Space.xs)) {
             Text(
                 text = stringResource(R.string.replay_title),
@@ -248,7 +249,33 @@ fun SettingsScreen(
                 )
             }
         }
-        Spacer(Modifier.height(Space.lg))
+
+        Spacer(Modifier.height(metrics.blockGap))
+        Column(verticalArrangement = Arrangement.spacedBy(Space.xs)) {
+            Text(
+                text = stringResource(R.string.thermal_section_title),
+                style = FrameXType.tagline,
+                color = colors.ink,
+                modifier = Modifier.semantics { heading() },
+            )
+            ToggleRow(
+                title = stringResource(R.string.thermal_toggle_title),
+                description = stringResource(R.string.thermal_toggle_desc),
+                checked = settings.thermalProtection,
+                enabled = editable,
+                onCheckedChange = { checked ->
+                    RecorderRepository.updateSettings { it.copy(thermalProtection = checked) }
+                },
+            )
+            if (!settings.thermalProtection) {
+                Text(
+                    text = stringResource(R.string.thermal_off_note),
+                    style = FrameXType.body,
+                    color = colors.inkMuted,
+                )
+            }
+        }
+        Spacer(Modifier.height(metrics.sectionGap))
     }
 }
 
@@ -364,10 +391,11 @@ private fun BitrateTargetSection(
                     style = FrameXType.captionStrong,
                     color = colors.inkMuted,
                 )
+                val metrics = LocalFrameXMetrics.current
                 FlowRow(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(Space.xs),
-                    verticalArrangement = Arrangement.spacedBy(Space.xs),
+                    horizontalArrangement = Arrangement.spacedBy(metrics.chipGap),
+                    verticalArrangement = Arrangement.spacedBy(0.dp),
                 ) {
                     manualBitratePresetsKbps.forEach { presetKbps ->
                         FrameXChip(

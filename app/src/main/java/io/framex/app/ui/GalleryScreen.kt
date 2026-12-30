@@ -167,13 +167,14 @@ fun GalleryScreen(
         }
     }
 
+    val metrics = LocalFrameXMetrics.current
     Column(
         modifier = modifier
             .fillMaxSize()
             .background(colors.canvas)
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = Space.lg, vertical = Space.xl),
-        verticalArrangement = Arrangement.spacedBy(Space.lg),
+            .padding(horizontal = metrics.screenPaddingH, vertical = metrics.screenPaddingV),
+        verticalArrangement = Arrangement.spacedBy(metrics.sectionGap),
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(Space.xs)) {
             Row(
@@ -182,7 +183,7 @@ fun GalleryScreen(
             ) {
                 Text(
                     text = stringResource(R.string.gallery_title),
-                    style = FrameXType.displayLg,
+                    style = metrics.screenTitleStyle,
                     color = colors.ink,
                     modifier = Modifier
                         .weight(1f)
@@ -215,8 +216,8 @@ fun GalleryScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .selectableGroup(),
-            horizontalArrangement = Arrangement.spacedBy(Space.xs),
-            verticalArrangement = Arrangement.spacedBy(Space.xs),
+            horizontalArrangement = Arrangement.spacedBy(metrics.chipGap),
+            verticalArrangement = Arrangement.spacedBy(0.dp),
         ) {
             GalleryFilter.entries.forEach { option ->
                 val label = when (option) {

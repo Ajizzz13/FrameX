@@ -70,6 +70,7 @@ enum class RecorderTab {
 @Composable
 fun HeaderTile(themeMode: ThemeMode, onCycleTheme: () -> Unit) {
     val colors = LocalFrameXColors.current
+    val metrics = LocalFrameXMetrics.current
     val topInsets = WindowInsets.statusBars
         .union(WindowInsets.displayCutout)
         .only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
@@ -78,7 +79,12 @@ fun HeaderTile(themeMode: ThemeMode, onCycleTheme: () -> Unit) {
             .fillMaxWidth()
             .background(colors.canvas)
             .windowInsetsPadding(topInsets)
-            .padding(start = Space.lg, end = Space.lg, top = Space.md, bottom = Space.md),
+            .padding(
+                start = metrics.screenPaddingH,
+                end = metrics.screenPaddingH,
+                top = if (metrics.isCompact) Space.sm else Space.md,
+                bottom = if (metrics.isCompact) Space.sm else Space.md,
+            ),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -87,21 +93,23 @@ fun HeaderTile(themeMode: ThemeMode, onCycleTheme: () -> Unit) {
             FrameXIcon(
                 icon = FrameXIcon.VIEWFINDER,
                 contentDescription = null,
-                modifier = Modifier.size(28.dp),
+                modifier = Modifier.size(if (metrics.isCompact) 24.dp else 28.dp),
                 tint = colors.ink,
             )
             Spacer(Modifier.width(Space.sm))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = stringResource(R.string.app_name),
-                    style = FrameXType.displayMd,
+                    style = metrics.headerTitleStyle,
                     color = colors.ink,
+                    maxLines = 1,
                     modifier = Modifier.semantics { heading() },
                 )
                 Text(
                     text = stringResource(R.string.header_subtitle),
-                    style = FrameXType.caption,
+                    style = if (metrics.isCompact) FrameXType.finePrint else FrameXType.caption,
                     color = colors.inkMuted,
+                    maxLines = 1,
                 )
             }
             Spacer(Modifier.width(Space.sm))
@@ -113,6 +121,7 @@ fun HeaderTile(themeMode: ThemeMode, onCycleTheme: () -> Unit) {
 @Composable
 fun ThemePill(themeMode: ThemeMode, onCycleTheme: () -> Unit) {
     val colors = LocalFrameXColors.current
+    val metrics = LocalFrameXMetrics.current
     val source = remember { MutableInteractionSource() }
     val focused by source.collectIsFocusedAsState()
     val modeLabel = when (themeMode) {
@@ -148,20 +157,25 @@ fun ThemePill(themeMode: ThemeMode, onCycleTheme: () -> Unit) {
                 onClick = onCycleTheme,
             )
             .semantics { contentDescription = description }
-            .padding(horizontal = 14.dp, vertical = 10.dp),
+            .padding(
+                horizontal = if (metrics.isCompact) 10.dp else 14.dp,
+                vertical = if (metrics.isCompact) 8.dp else 10.dp,
+            ),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         FrameXIcon(
             icon = icon,
             contentDescription = null,
-            modifier = Modifier.size(18.dp),
+            modifier = Modifier.size(if (metrics.isCompact) 16.dp else 18.dp),
             tint = colors.ink,
         )
-        Spacer(Modifier.width(6.dp))
+        Spacer(Modifier.width(if (metrics.isCompact) 4.dp else 6.dp))
         Text(
             text = modeLabel,
-            style = FrameXType.captionStrong,
+            style = if (metrics.isCompact) metrics.chipTextStrongStyle else FrameXType.captionStrong,
             color = colors.ink,
+            maxLines = 1,
+            softWrap = false,
             modifier = Modifier.clearAndSetSemantics {},
         )
     }
@@ -385,20 +399,24 @@ fun <T> OptionChips(
     onSelect: (T) -> Unit,
 ) {
     val colors = LocalFrameXColors.current
-    Column(verticalArrangement = Arrangement.spacedBy(Space.xs)) {
+    val metrics = LocalFrameXMetrics.current
+    val tight = metrics.isCompact && options.size >= 5
+    val chipGap = if (tight) (metrics.chipGap - 2.dp).coerceAtLeast(3.dp) else metrics.chipGap
+    Column(verticalArrangement = Arrangement.spacedBy(if (metrics.isCompact) 2.dp else 4.dp)) {
         Text(text = label, style = FrameXType.captionStrong, color = colors.inkMuted)
         FlowRow(
             modifier = Modifier
                 .fillMaxWidth()
                 .selectableGroup(),
-            horizontalArrangement = Arrangement.spacedBy(Space.xs),
-            verticalArrangement = Arrangement.spacedBy(Space.xs),
+            horizontalArrangement = Arrangement.spacedBy(chipGap),
+            verticalArrangement = Arrangement.spacedBy(0.dp),
         ) {
             options.forEach { option ->
                 FrameXChip(
                     label = optionText(option),
                     selected = option == selected,
                     enabled = enabled,
+                    tight = tight,
                     onClick = { onSelect(option) },
                 )
             }
@@ -412,8 +430,10 @@ fun FrameXChip(
     selected: Boolean,
     enabled: Boolean,
     onClick: () -> Unit,
+    tight: Boolean = false,
 ) {
     val colors = LocalFrameXColors.current
+    val metrics = LocalFrameXMetrics.current
     val source = remember { MutableInteractionSource() }
     val focused by source.collectIsFocusedAsState()
     val shape = PillShape
@@ -423,12 +443,14 @@ fun FrameXChip(
         else -> colors.controlBorder
     }
     val borderWidth = if (focused || selected) 2.dp else 1.dp
-    Row(
+    val padH = if (tight) (metrics.chipPaddingH - 3.dp).coerceAtLeast(6.dp) else metrics.chipPaddingH
+    val iconSize = if (tight) (metrics.chipIconSize - 1.dp).coerceAtLeast(11.dp) else metrics.chipIconSize
+    val iconGap = if (tight) (metrics.chipIconGap - 1.dp).coerceAtLeast(2.dp) else metrics.chipIconGap
+    val touchPadV = ((48.dp - metrics.chipVisualHeight).coerceAtLeast(0.dp)) / 2
+    Box(
         modifier = Modifier
             .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
             .clip(shape)
-            .background(colors.chipSurface)
-            .border(borderWidth, borderColor, shape)
             .selectable(
                 selected = selected,
                 interactionSource = source,
@@ -437,24 +459,36 @@ fun FrameXChip(
                 role = Role.RadioButton,
                 onClick = onClick,
             )
-            .padding(horizontal = 16.dp, vertical = 8.dp),
-        horizontalArrangement = Arrangement.Center,
-        verticalAlignment = Alignment.CenterVertically,
+            .padding(vertical = touchPadV),
+        contentAlignment = Alignment.Center,
     ) {
-        if (selected) {
-            FrameXIcon(
-                icon = FrameXIcon.CHECK,
-                contentDescription = null,
-                modifier = Modifier.size(16.dp),
-                tint = colors.primary,
+        Row(
+            modifier = Modifier
+                .heightIn(min = metrics.chipVisualHeight)
+                .clip(shape)
+                .background(colors.chipSurface)
+                .border(borderWidth, borderColor, shape)
+                .padding(horizontal = padH, vertical = metrics.chipPaddingV),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (selected) {
+                FrameXIcon(
+                    icon = FrameXIcon.CHECK,
+                    contentDescription = null,
+                    modifier = Modifier.size(iconSize),
+                    tint = colors.primary,
+                )
+                Spacer(Modifier.width(iconGap))
+            }
+            Text(
+                text = label,
+                style = if (selected) metrics.chipTextStrongStyle else metrics.chipTextStyle,
+                color = if (enabled) colors.ink else colors.inkMuted,
+                maxLines = 1,
+                softWrap = false,
             )
-            Spacer(Modifier.width(6.dp))
         }
-        Text(
-            text = label,
-            style = if (selected) FrameXType.captionStrong else FrameXType.caption,
-            color = if (enabled) colors.ink else colors.inkMuted,
-        )
     }
 }
 

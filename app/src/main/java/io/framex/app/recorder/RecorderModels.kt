@@ -114,6 +114,7 @@ data class RecordingSettings(
     val audioInternal: Boolean = true,
     val replayEnabled: Boolean = true,
     val replaySeconds: Int = 30,
+    val thermalProtection: Boolean = true,
 ) {
     val audioEnabled: Boolean get() = audioMic || audioInternal
     val bitrateKbps: Int

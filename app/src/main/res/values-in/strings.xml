@@ -48,6 +48,10 @@
     <string name="replay_toggle_desc">Simpan beberapa detik terakhir tanpa menghentikan rekaman.</string>
     <string name="replay_length_label">Panjang replay</string>
     <string name="seconds_short">%1$d dtk</string>
+    <string name="thermal_section_title">Suhu perangkat</string>
+    <string name="thermal_toggle_title">Deteksi suhu</string>
+    <string name="thermal_toggle_desc">Pantau suhu perangkat dan turunkan bitrate di mode VBR saat panas.</string>
+    <string name="thermal_off_note">Deteksi suhu mati. Bitrate tidak akan diturunkan karena suhu perangkat.</string>
 
     <string name="event_log_title">Catatan kejadian</string>
     <string name="event_log_empty">Belum ada kejadian. Mulai rekam untuk melihat catatan encoder, bitrate, dan replay di sini.</string>

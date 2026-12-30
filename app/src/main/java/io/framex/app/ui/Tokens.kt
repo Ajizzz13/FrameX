@@ -1,9 +1,12 @@
 package io.framex.app.ui
 
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.framex.app.R
@@ -127,3 +130,92 @@ object FrameXType {
         letterSpacing = (-0.12).sp,
     )
 }
+
+@Immutable
+data class FrameXMetrics(
+    val isCompact: Boolean,
+    val screenPaddingH: Dp,
+    val screenPaddingV: Dp,
+    val sectionGap: Dp,
+    val blockGap: Dp,
+    val chipGap: Dp,
+    val chipPaddingH: Dp,
+    val chipPaddingV: Dp,
+    val chipVisualHeight: Dp,
+    val chipIconSize: Dp,
+    val chipIconGap: Dp,
+    val chipTextStyle: TextStyle,
+    val chipTextStrongStyle: TextStyle,
+    val headerTitleStyle: TextStyle,
+    val screenTitleStyle: TextStyle,
+    val heroDisplayStyle: TextStyle,
+)
+
+val RegularFrameXMetrics = FrameXMetrics(
+    isCompact = false,
+    screenPaddingH = Space.lg,
+    screenPaddingV = Space.xl,
+    sectionGap = Space.lg,
+    blockGap = Space.xl,
+    chipGap = Space.xs,
+    chipPaddingH = 14.dp,
+    chipPaddingV = 7.dp,
+    chipVisualHeight = 36.dp,
+    chipIconSize = 15.dp,
+    chipIconGap = 5.dp,
+    chipTextStyle = FrameXType.caption,
+    chipTextStrongStyle = FrameXType.captionStrong,
+    headerTitleStyle = FrameXType.displayMd,
+    screenTitleStyle = FrameXType.displayLg,
+    heroDisplayStyle = FrameXType.heroDisplay,
+)
+
+val CompactFrameXMetrics = FrameXMetrics(
+    isCompact = true,
+    screenPaddingH = 16.dp,
+    screenPaddingV = 20.dp,
+    sectionGap = 18.dp,
+    blockGap = 24.dp,
+    chipGap = 6.dp,
+    chipPaddingH = 10.dp,
+    chipPaddingV = 5.dp,
+    chipVisualHeight = 34.dp,
+    chipIconSize = 13.dp,
+    chipIconGap = 4.dp,
+    chipTextStyle = FrameXType.finePrint,
+    chipTextStrongStyle = FrameXType.finePrint.copy(fontWeight = FontWeight.SemiBold),
+    headerTitleStyle = FrameXType.displayMd.copy(fontSize = 26.sp, lineHeight = 32.sp),
+    screenTitleStyle = FrameXType.displayLg.copy(fontSize = 30.sp, lineHeight = 34.sp),
+    heroDisplayStyle = FrameXType.heroDisplay.copy(fontSize = 44.sp, lineHeight = 48.sp),
+)
+
+val ExtraCompactFrameXMetrics = FrameXMetrics(
+    isCompact = true,
+    screenPaddingH = 12.dp,
+    screenPaddingV = 16.dp,
+    sectionGap = 14.dp,
+    blockGap = 20.dp,
+    chipGap = 4.dp,
+    chipPaddingH = 8.dp,
+    chipPaddingV = 4.dp,
+    chipVisualHeight = 32.dp,
+    chipIconSize = 12.dp,
+    chipIconGap = 3.dp,
+    chipTextStyle = FrameXType.finePrint.copy(fontSize = 11.sp, lineHeight = 14.sp),
+    chipTextStrongStyle = FrameXType.finePrint.copy(
+        fontSize = 11.sp,
+        lineHeight = 14.sp,
+        fontWeight = FontWeight.SemiBold,
+    ),
+    headerTitleStyle = FrameXType.displayMd.copy(fontSize = 22.sp, lineHeight = 28.sp),
+    screenTitleStyle = FrameXType.displayLg.copy(fontSize = 26.sp, lineHeight = 30.sp),
+    heroDisplayStyle = FrameXType.heroDisplay.copy(fontSize = 38.sp, lineHeight = 42.sp),
+)
+
+fun frameXMetricsForWidth(width: Dp): FrameXMetrics = when {
+    width < 360.dp -> ExtraCompactFrameXMetrics
+    width < 420.dp -> CompactFrameXMetrics
+    else -> RegularFrameXMetrics
+}
+
+val LocalFrameXMetrics = staticCompositionLocalOf { RegularFrameXMetrics }
