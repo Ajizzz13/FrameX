@@ -123,6 +123,7 @@
     <string name="bitrate_option_auto">Auto</string>
     <string name="bitrate_option_manual">Manual</string>
     <string name="bitrate_auto_hint">Auto selects %1$s for %2$s and adjusts during recording.</string>
+    <string name="bitrate_cbr_manual_note">CBR uses a constant manual bitrate (12 to 16 Mbps recommended). Auto is only available in VBR mode.</string>
     <string name="bitrate_manual_value">%1$s (%2$d kbps)</string>
     <string name="bitrate_manual_input_label">Custom bitrate (kbps)</string>
     <string name="bitrate_manual_input_hint">Range: %1$d to %2$d kbps</string>

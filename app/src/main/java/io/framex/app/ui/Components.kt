@@ -397,6 +397,7 @@ fun <T> OptionChips(
     enabled: Boolean,
     optionText: @Composable (T) -> String,
     onSelect: (T) -> Unit,
+    optionEnabled: (T) -> Boolean = { true },
 ) {
     val colors = LocalFrameXColors.current
     val metrics = LocalFrameXMetrics.current
@@ -415,7 +416,7 @@ fun <T> OptionChips(
                 FrameXChip(
                     label = optionText(option),
                     selected = option == selected,
-                    enabled = enabled,
+                    enabled = enabled && optionEnabled(option),
                     tight = tight,
                     onClick = { onSelect(option) },
                 )
@@ -440,6 +441,7 @@ fun FrameXChip(
     val borderColor = when {
         focused -> colors.focusRing
         selected -> colors.primary
+        !enabled -> colors.hairline
         else -> colors.controlBorder
     }
     val borderWidth = if (focused || selected) 2.dp else 1.dp

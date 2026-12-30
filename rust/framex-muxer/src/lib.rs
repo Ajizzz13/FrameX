@@ -6,6 +6,7 @@
 //! frame rate video and makes instant replay extraction trivial: a replay file
 //! is the same header followed by the selected fragments.
 
+#[cfg(test)]
 use std::borrow::Cow;
 use std::fmt;
 use std::io::Write;
@@ -255,6 +256,7 @@ fn is_valid_length_prefixed(data: &[u8]) -> bool {
     count > 0 && pos == data.len()
 }
 
+#[cfg(test)]
 fn annexb_to_length_prefixed(data: &[u8]) -> Vec<u8> {
     let nals = split_annexb(data);
     let mut out = Vec::with_capacity(data.len() + nals.len() * 4);
@@ -268,9 +270,86 @@ fn annexb_to_length_prefixed(data: &[u8]) -> Vec<u8> {
     out
 }
 
+fn for_each_annexb_nal<F>(data: &[u8], mut f: F)
+where
+    F: FnMut(&[u8]),
+{
+    let mut i = 0usize;
+    let mut nal_start: Option<usize> = None;
+    let mut any = false;
+    while i + 3 <= data.len() {
+        let prefix = if i + 4 <= data.len()
+            && data[i] == 0
+            && data[i + 1] == 0
+            && data[i + 2] == 0
+            && data[i + 3] == 1
+        {
+            4usize
+        } else if data[i] == 0 && data[i + 1] == 0 && data[i + 2] == 1 {
+            3usize
+        } else {
+            0usize
+        };
+        if prefix > 0 {
+            if let Some(start) = nal_start {
+                if i > start {
+                    f(&data[start..i]);
+                    any = true;
+                }
+            }
+            i += prefix;
+            nal_start = Some(i);
+        } else {
+            i += 1;
+        }
+    }
+    if let Some(start) = nal_start {
+        if data.len() > start {
+            f(&data[start..]);
+            any = true;
+        }
+    }
+    if !any && !data.is_empty() && nal_start.is_none() {
+        f(data);
+    }
+}
+
+fn append_annexb_as_length_prefixed(data: &[u8], out: &mut Vec<u8>) -> usize {
+    let before = out.len();
+    out.reserve(data.len() + 16);
+    for_each_annexb_nal(data, |nal| {
+        if !nal.is_empty() {
+            push_u32(out, nal.len() as u32);
+            out.extend_from_slice(nal);
+        }
+    });
+    out.len() - before
+}
+
+/// Converts Annex B access units directly into `out` in 4-byte length-prefixed
+/// MP4 format without allocating intermediate per-frame vectors.
+fn append_normalized_video_sample(data: &[u8], out: &mut Vec<u8>) -> usize {
+    if data.is_empty() {
+        return 0;
+    }
+    if data.starts_with(&[0, 0, 0, 1]) {
+        return append_annexb_as_length_prefixed(data, out);
+    }
+    if is_valid_length_prefixed(data) {
+        out.extend_from_slice(data);
+        return data.len();
+    }
+    if data.starts_with(&[0, 0, 1]) || contains_start_code(data) {
+        return append_annexb_as_length_prefixed(data, out);
+    }
+    out.extend_from_slice(data);
+    data.len()
+}
+
 /// Converts Annex B access units to the 4 byte length prefixed form expected
 /// inside MP4 samples. Already length prefixed or unrecognized buffers pass
 /// through unchanged.
+#[cfg(test)]
 fn normalize_video_sample(data: &[u8]) -> Cow<'_, [u8]> {
     if data.is_empty() {
         return Cow::Borrowed(data);
@@ -974,8 +1053,6 @@ impl<W: Write> FragmentWriter<W> {
         if data.is_empty() {
             return Ok(());
         }
-        let normalized = normalize_video_sample(data);
-        let sample_bytes = normalized.as_ref();
         let dts = pts_us.max(0) as u64;
         let dur = duration_us.max(1);
 
@@ -989,13 +1066,19 @@ impl<W: Write> FragmentWriter<W> {
             }
         }
 
+        let start_len = self.video_batch.payload.len();
+        let sample_len = append_normalized_video_sample(data, &mut self.video_batch.payload);
+        if sample_len == 0 {
+            self.video_batch.payload.truncate(start_len);
+            return Ok(());
+        }
+
         if self.video_batch.is_empty() {
             self.video_batch.first_dts = dts;
         }
-        self.video_batch.payload.extend_from_slice(sample_bytes);
         self.video_batch.samples.push(QueuedSample {
             duration: dur,
-            size: sample_bytes.len() as u32,
+            size: sample_len as u32,
             flags: Some(if is_sync {
                 SYNC_SAMPLE_FLAGS
             } else {
@@ -1413,5 +1496,22 @@ mod tests {
         let mdat = boxes.iter().find(|b| b.0 == *b"mdat").unwrap();
         let payload = &data[mdat.1 + 8..mdat.1 + mdat.2];
         assert_eq!(payload, &[0, 0, 0, 4, 0x26, 0x01, 0xaa, 0xbb]);
+    }
+
+    #[test]
+    fn append_normalized_video_sample_matches_normalize_video_sample() {
+        let cases: &[&[u8]] = &[
+            &[0, 0, 0, 1, 0x65, 0x88, 0x84],
+            &[0, 0, 1, 0x41, 0x9a, 0, 0, 0, 1, 0x68, 0xee],
+            &[0, 0, 0, 4, 0x26, 0x01, 0x11, 0x22],
+            &[0x61, 0xe0, 0x10],
+        ];
+        for case in cases {
+            let expected = normalize_video_sample(case);
+            let mut out = vec![0xaa, 0xbb];
+            let written = append_normalized_video_sample(case, &mut out);
+            assert_eq!(written, expected.len());
+            assert_eq!(&out[2..], expected.as_ref());
+        }
     }
 }

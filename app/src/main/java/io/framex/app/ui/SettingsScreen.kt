@@ -41,6 +41,7 @@ import io.framex.app.recorder.BITRATE_SLIDER_STEP_KBPS
 import io.framex.app.recorder.BitrateModeOption
 import io.framex.app.recorder.BitrateSelectionOption
 import io.framex.app.recorder.CodecOption
+import io.framex.app.recorder.DEFAULT_CBR_BITRATE_KBPS
 import io.framex.app.recorder.FpsOption
 import io.framex.app.recorder.MAX_BITRATE_KBPS
 import io.framex.app.recorder.MIN_BITRATE_KBPS
@@ -162,10 +163,24 @@ fun SettingsScreen(
                 enabled = editable,
                 optionText = { option -> option.label },
                 onSelect = { option ->
-                    RecorderRepository.updateSettings { it.copy(bitrateMode = option) }
+                    RecorderRepository.updateSettings { current ->
+                        if (option == BitrateModeOption.CBR && current.bitrateAuto) {
+                            current.copy(
+                                bitrateMode = option,
+                                bitrateAuto = false,
+                                manualBitrateKbps = maxOf(
+                                    current.manualBitrateKbps,
+                                    DEFAULT_CBR_BITRATE_KBPS,
+                                ),
+                            )
+                        } else {
+                            current.copy(bitrateMode = option)
+                        }
+                    }
                 },
             )
             BitrateTargetSection(
+                bitrateMode = settings.bitrateMode,
                 bitrateAuto = settings.bitrateAuto,
                 manualBitrateKbps = settings.manualBitrateKbps,
                 resolution = settings.resolution,
@@ -271,13 +286,16 @@ fun SettingsScreen(
 
 @Composable
 private fun BitrateTargetSection(
+    bitrateMode: BitrateModeOption,
     bitrateAuto: Boolean,
     manualBitrateKbps: Int,
     resolution: ResolutionOption,
     enabled: Boolean,
 ) {
     val colors = LocalFrameXColors.current
-    val selectedOption = if (bitrateAuto) {
+    val isCbr = bitrateMode == BitrateModeOption.CBR
+    val isAutoEffective = bitrateAuto && !isCbr
+    val selectedOption = if (isAutoEffective) {
         BitrateSelectionOption.AUTO
     } else {
         BitrateSelectionOption.MANUAL
@@ -285,7 +303,7 @@ private fun BitrateTargetSection(
     var inputText by remember { mutableStateOf(manualBitrateKbps.toString()) }
     var inputError by remember { mutableStateOf(false) }
 
-    LaunchedEffect(manualBitrateKbps, bitrateAuto) {
+    LaunchedEffect(manualBitrateKbps, isAutoEffective) {
         val currentParsed = inputText.toIntOrNull()
         if (currentParsed != manualBitrateKbps) {
             inputText = manualBitrateKbps.toString()
@@ -299,6 +317,7 @@ private fun BitrateTargetSection(
             options = BitrateSelectionOption.entries,
             selected = selectedOption,
             enabled = enabled,
+            optionEnabled = { option -> !(isCbr && option.isAuto) },
             optionText = { option ->
                 if (option.isAuto) {
                     stringResource(R.string.bitrate_option_auto)
@@ -307,13 +326,23 @@ private fun BitrateTargetSection(
                 }
             },
             onSelect = { option ->
-                RecorderRepository.updateSettings { current ->
-                    current.copy(bitrateAuto = option.isAuto)
+                if (!(isCbr && option.isAuto)) {
+                    RecorderRepository.updateSettings { current ->
+                        current.copy(bitrateAuto = option.isAuto)
+                    }
                 }
             },
         )
 
-        if (bitrateAuto) {
+        if (isCbr) {
+            Text(
+                text = stringResource(R.string.bitrate_cbr_manual_note),
+                style = FrameXType.caption,
+                color = colors.inkMuted,
+            )
+        }
+
+        if (isAutoEffective) {
             val resolutionLabel = if (resolution == ResolutionOption.NATIVE) {
                 stringResource(R.string.option_native)
             } else {

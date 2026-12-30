@@ -5,6 +5,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -18,6 +19,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.framex.app.R
 import io.framex.app.recorder.BitrateModeOption
 import io.framex.app.recorder.CodecOption
+import io.framex.app.recorder.DEFAULT_CBR_BITRATE_KBPS
 import io.framex.app.recorder.FpsOption
 import io.framex.app.recorder.OrientationOption
 import io.framex.app.recorder.RecorderPhase
@@ -124,10 +126,17 @@ class RecorderScreenTest {
 
         clickText("CBR")
         assertEquals(BitrateModeOption.CBR, RecorderRepository.state.value.settings.bitrateMode)
-
-        assertTrue(RecorderRepository.state.value.settings.bitrateAuto)
-        clickText(context.getString(R.string.bitrate_option_manual))
         assertFalse(RecorderRepository.state.value.settings.bitrateAuto)
+        assertEquals(
+            DEFAULT_CBR_BITRATE_KBPS,
+            RecorderRepository.state.value.settings.manualBitrateKbps,
+        )
+        compose.onNodeWithText(context.getString(R.string.bitrate_cbr_manual_note))
+            .performScrollTo()
+            .assertIsDisplayed()
+        compose.onNodeWithText(context.getString(R.string.bitrate_option_auto))
+            .performScrollTo()
+            .assertIsNotEnabled()
 
         clickText("16 Mbps")
         assertEquals(16_000, RecorderRepository.state.value.settings.manualBitrateKbps)
@@ -137,6 +146,10 @@ class RecorderScreenTest {
             .performTextReplacement("24500")
         compose.waitForIdle()
         assertEquals(24_500, RecorderRepository.state.value.settings.manualBitrateKbps)
+
+        clickText("VBR")
+        clickText(context.getString(R.string.bitrate_option_auto))
+        assertTrue(RecorderRepository.state.value.settings.isBitrateAutoEffective)
 
         clickText(context.getString(R.string.mic_title))
         assertFalse(RecorderRepository.state.value.settings.audioMic)

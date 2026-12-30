@@ -19,6 +19,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 const MAX_PENDING_MUX_SAMPLES: usize = 4_000;
 const MAX_FRAME_DURATION_US: u32 = 2_000_000;
 const DEFAULT_LAST_FRAME_DURATION_US: u32 = 16_667;
+const MAX_POOLED_SAMPLE_BUFFERS: usize = 32;
+const MAX_POOLED_SAMPLE_CAPACITY: usize = 2 * 1024 * 1024;
 
 pub fn now_ms() -> u64 {
     SystemTime::now()
@@ -88,6 +90,43 @@ pub struct ReplayPlan {
     pub start_pts_us: i64,
 }
 
+#[derive(Clone, Default)]
+struct SamplePool {
+    free: Arc<Mutex<Vec<Vec<u8>>>>,
+}
+
+impl SamplePool {
+    fn new() -> Self {
+        Self {
+            free: Arc::new(Mutex::new(Vec::with_capacity(MAX_POOLED_SAMPLE_BUFFERS))),
+        }
+    }
+
+    fn take_copy(&self, slice: &[u8]) -> Vec<u8> {
+        let mut buf = self
+            .free
+            .lock()
+            .ok()
+            .and_then(|mut pool| pool.pop())
+            .unwrap_or_else(|| Vec::with_capacity(slice.len().max(4_096)));
+        buf.clear();
+        buf.extend_from_slice(slice);
+        buf
+    }
+
+    fn recycle(&self, mut buf: Vec<u8>) {
+        if buf.capacity() == 0 || buf.capacity() > MAX_POOLED_SAMPLE_CAPACITY {
+            return;
+        }
+        buf.clear();
+        if let Ok(mut pool) = self.free.lock() {
+            if pool.len() < MAX_POOLED_SAMPLE_BUFFERS {
+                pool.push(buf);
+            }
+        }
+    }
+}
+
 struct PendingVideo {
     pts_us: i64,
     is_keyframe: bool,
@@ -108,6 +147,14 @@ enum MuxSample {
     },
 }
 
+impl MuxSample {
+    fn into_data(self) -> Vec<u8> {
+        match self {
+            MuxSample::Video { data, .. } | MuxSample::Audio { data, .. } => data,
+        }
+    }
+}
+
 enum MuxCommand {
     Sample(MuxSample),
     Finish,
@@ -120,7 +167,10 @@ struct MuxWorker {
 }
 
 impl MuxWorker {
-    fn spawn(mut writer: FragmentWriter<BufWriter<File>>) -> Result<Self, String> {
+    fn spawn(
+        mut writer: FragmentWriter<BufWriter<File>>,
+        pool: SamplePool,
+    ) -> Result<Self, String> {
         let (sender, receiver) = mpsc::channel::<MuxCommand>();
         let error = Arc::new(Mutex::new(None));
         let worker_error = Arc::clone(&error);
@@ -128,7 +178,9 @@ impl MuxWorker {
             .name("framex-mux".to_string())
             .spawn(move || {
                 while let Ok(MuxCommand::Sample(sample)) = receiver.recv() {
-                    if let Err(err) = write_mux_sample(&mut writer, &sample) {
+                    let result = write_mux_sample(&mut writer, &sample);
+                    pool.recycle(sample.into_data());
+                    if let Err(err) = result {
                         if let Ok(mut slot) = worker_error.lock() {
                             if slot.is_none() {
                                 *slot = Some(format!("cannot write sample: {err}"));
@@ -137,8 +189,11 @@ impl MuxWorker {
                         // Drain until Finish so the sender never blocks and
                         // queued samples are discarded after a write failure.
                         while let Ok(command) = receiver.recv() {
-                            if matches!(command, MuxCommand::Finish) {
-                                break;
+                            match command {
+                                MuxCommand::Sample(discarded) => {
+                                    pool.recycle(discarded.into_data());
+                                }
+                                MuxCommand::Finish => break,
                             }
                         }
                         break;
@@ -206,6 +261,7 @@ pub struct Session {
     config_video: Option<VideoConfig>,
     config_audio: Option<AudioConfig>,
     muxer: Option<MuxWorker>,
+    sample_pool: SamplePool,
     pending_mux_samples: VecDeque<MuxSample>,
     prev_video: Option<PendingVideo>,
     video_pts_offset_us: Option<i64>,
@@ -264,6 +320,7 @@ impl Session {
             config_video: None,
             config_audio: None,
             muxer: None,
+            sample_pool: SamplePool::new(),
             pending_mux_samples: VecDeque::new(),
             prev_video: None,
             video_pts_offset_us: None,
@@ -435,7 +492,7 @@ impl Session {
         muxer
             .flush()
             .map_err(|err| format!("cannot flush MP4 header: {err}"))?;
-        let worker = MuxWorker::spawn(muxer)?;
+        let worker = MuxWorker::spawn(muxer, self.sample_pool.clone())?;
 
         while let Some(sample) = self.pending_mux_samples.pop_front() {
             if let Err(err) = worker.send(sample) {
@@ -519,7 +576,7 @@ impl Session {
 
         let owned_data = match owned {
             Some(vec) => vec,
-            None => slice.to_vec(),
+            None => self.sample_pool.take_copy(slice),
         };
 
         if let Some(prev) = self.prev_video.take() {
@@ -586,7 +643,7 @@ impl Session {
         }
         let owned_data = match owned {
             Some(vec) => vec,
-            None => slice.to_vec(),
+            None => self.sample_pool.take_copy(slice),
         };
         let sample = MuxSample::Audio {
             pts_us: pts,
@@ -1313,5 +1370,26 @@ mod tests {
             &dir.file("none.mp4"),
         )
         .is_err());
+    }
+
+    #[test]
+    fn sample_pool_reuses_buffers_and_caps_oversized_capacity() {
+        let pool = SamplePool::new();
+        let buf = pool.take_copy(&[1, 2, 3, 4]);
+        let cap = buf.capacity();
+        assert_eq!(buf, vec![1, 2, 3, 4]);
+        pool.recycle(buf);
+
+        let reused = pool.take_copy(&[9, 8]);
+        assert_eq!(reused, vec![9, 8]);
+        assert!(reused.capacity() >= cap);
+        pool.recycle(reused);
+
+        let oversized = Vec::with_capacity(MAX_POOLED_SAMPLE_CAPACITY + 1024);
+        pool.recycle(oversized);
+        let guard = pool.free.lock().unwrap();
+        for item in guard.iter() {
+            assert!(item.capacity() <= MAX_POOLED_SAMPLE_CAPACITY);
+        }
     }
 }

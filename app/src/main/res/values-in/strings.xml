@@ -123,6 +123,7 @@
     <string name="bitrate_option_auto">Otomatis</string>
     <string name="bitrate_option_manual">Manual</string>
     <string name="bitrate_auto_hint">Otomatis memilih %1$s untuk %2$s dan menyesuaikan saat merekam.</string>
+    <string name="bitrate_cbr_manual_note">CBR memakai bitrate manual konstan (disarankan 12 sampai 16 Mbps). Otomatis hanya tersedia di mode VBR.</string>
     <string name="bitrate_manual_value">%1$s (%2$d kbps)</string>
     <string name="bitrate_manual_input_label">Bitrate manual (kbps)</string>
     <string name="bitrate_manual_input_hint">Rentang: %1$d sampai %2$d kbps</string>

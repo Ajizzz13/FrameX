@@ -21,6 +21,7 @@ class AacEncoder(
     private var pending = ByteArray(FRAME_BYTES * 4)
     private var pendingSize = 0
     private var outputDirect = ByteBuffer.allocateDirect(MAX_OUTPUT_BUFFER_BYTES)
+    private val outputInfo = MediaCodec.BufferInfo()
     private var framesFed = 0L
     private var configEmitted = false
     private var started = false
@@ -139,7 +140,7 @@ class AacEncoder(
 
     private fun drainOutputLocked() {
         val encoder = codec ?: return
-        val info = MediaCodec.BufferInfo()
+        val info = outputInfo
         while (true) {
             val outputIndex = encoder.dequeueOutputBuffer(info, 0L)
             if (outputIndex == MediaCodec.INFO_TRY_AGAIN_LATER) break

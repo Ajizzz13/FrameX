@@ -613,7 +613,7 @@ private fun setupSummary(settings: RecordingSettings): String {
     } else {
         settings.codec.label
     }
-    val bitrate = if (settings.bitrateAuto) {
+    val bitrate = if (settings.isBitrateAutoEffective) {
         stringResource(R.string.bitrate_option_auto)
     } else {
         formatBitrate(settings.bitrateKbps)

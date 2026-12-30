@@ -79,4 +79,20 @@ class SettingsPreferencesTest {
         RecorderRepository.attachPreferences(SettingsPreferences(prefs))
         assertEquals(reloaded, RecorderRepository.state.value.settings)
     }
+
+    @Test
+    fun migratesLegacyCbrAutoPreferenceToManualTwelveMbps() {
+        prefs.edit()
+            .putString("settings_bitrate_mode", "cbr")
+            .putBoolean("settings_bitrate_auto", true)
+            .putInt("settings_manual_bitrate_kbps", 8_000)
+            .commit()
+
+        val loaded = SettingsPreferences(prefs).load()
+        assertEquals(BitrateModeOption.CBR, loaded.bitrateMode)
+        assertEquals(false, loaded.bitrateAuto)
+        assertEquals(false, loaded.isBitrateAutoEffective)
+        assertEquals(DEFAULT_CBR_BITRATE_KBPS, loaded.manualBitrateKbps)
+        assertEquals(DEFAULT_CBR_BITRATE_KBPS, loaded.bitrateKbps)
+    }
 }

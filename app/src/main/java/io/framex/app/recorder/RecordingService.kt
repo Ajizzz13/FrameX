@@ -766,6 +766,7 @@ class RecordingService : Service() {
 
     private inner class VideoCallback : MediaCodec.Callback() {
         private var directBuffer: ByteBuffer = ByteBuffer.allocateDirect(INITIAL_VIDEO_DIRECT_BYTES)
+        private var lastLatencyReportUs: Long = 0L
 
         override fun onInputBufferAvailable(codec: MediaCodec, index: Int) {
             // Surface input; the encoder pulls frames from its input surface.
@@ -813,7 +814,7 @@ class RecordingService : Service() {
                         samplePtsUs,
                         sampleFlags,
                     )
-                    reportLatency(submitHandle, samplePtsUs)
+                    reportLatencyIfDue(submitHandle, samplePtsUs)
                 } catch (t: Throwable) {
                     failAsync(t.message ?: getString(R.string.error_unknown))
                 }
@@ -853,6 +854,27 @@ class RecordingService : Service() {
                 failAsync(t.message ?: getString(R.string.error_unknown))
             }
         }
+
+        private fun reportLatencyIfDue(sessionHandle: Long, presentationTimeUs: Long) {
+            // Check interval in monotonic microseconds so queue telemetry stays live
+            // without locking the native session on all 60-120 encoded frames per second.
+            val nowUs = System.nanoTime() / 1_000L
+            val minIntervalUs = if (appliedBitrateMode == MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR) {
+                LATENCY_REPORT_INTERVAL_CBR_US
+            } else {
+                LATENCY_REPORT_INTERVAL_VBR_US
+            }
+            if (lastLatencyReportUs > 0L && nowUs - lastLatencyReportUs < minIntervalUs) {
+                return
+            }
+            lastLatencyReportUs = nowUs
+            val latencyUs = (nowUs - presentationTimeUs).coerceIn(0L, 200_000L)
+            val frameIntervalUs = 1_000_000L / activeFrameRateHint.coerceAtLeast(1)
+            // Encoder latency expressed in frame intervals is the queue-depth
+            // estimate handed to the adaptive bitrate controller.
+            val depth = ((latencyUs + frameIntervalUs - 1L) / frameIntervalUs).coerceIn(0L, 30L).toInt()
+            runCatching { FrameXNative.nativeReportQueueDepth(sessionHandle, depth) }
+        }
     }
 
     private fun copyFormatBuffer(format: MediaFormat, key: String): ByteArray {
@@ -873,16 +895,6 @@ class RecordingService : Service() {
         } catch (_: Throwable) {
             fallback
         }
-
-    private fun reportLatency(sessionHandle: Long, presentationTimeUs: Long) {
-        val nowUs = System.nanoTime() / 1_000L
-        val latencyUs = (nowUs - presentationTimeUs).coerceIn(0L, 200_000L)
-        val frameIntervalUs = 1_000_000L / activeFrameRateHint.coerceAtLeast(1)
-        // Encoder latency expressed in frame intervals is the queue-depth
-        // estimate handed to the adaptive bitrate controller.
-        val depth = ((latencyUs + frameIntervalUs - 1L) / frameIntervalUs).coerceIn(0L, 30L).toInt()
-        runCatching { FrameXNative.nativeReportQueueDepth(sessionHandle, depth) }
-    }
 
     private fun failAsync(detail: String) {
         if (!stopStarted.compareAndSet(false, true)) return
@@ -1576,6 +1588,8 @@ class RecordingService : Service() {
         private const val ORIENTATION_DEBOUNCE_MS = 350L
         private const val THERMAL_POLL_INTERVAL_MS = 5_000L
         private const val BATTERY_TEMP_POLL_INTERVAL_MS = 10_000L
+        private const val LATENCY_REPORT_INTERVAL_VBR_US = 200_000L
+        private const val LATENCY_REPORT_INTERVAL_CBR_US = 500_000L
         private const val EOS_TIMEOUT_MS = 700L
         private const val MAX_FPS_TO_ENCODER_KEY = "max-fps-to-encoder"
 

@@ -44,21 +44,33 @@ MicCapture::~MicCapture() {
 }
 
 bool MicCapture::openStreamLocked(int sampleRate, int channels) {
-    oboe::AudioStreamBuilder builder;
-    builder.setDirection(oboe::Direction::Input)
-        ->setPerformanceMode(oboe::PerformanceMode::LowLatency)
-        ->setSharingMode(oboe::SharingMode::Exclusive)
-        ->setFormat(oboe::AudioFormat::I16)
-        ->setSampleRate(sampleRate)
-        ->setChannelCount(channels)
-        ->setChannelConversionAllowed(true)
-        ->setFormatConversionAllowed(true)
-        ->setSampleRateConversionQuality(oboe::SampleRateConversionQuality::Medium)
-        ->setDataCallback(this)
-        ->setErrorCallback(this);
+    const int32_t targetFramesPerCallback = std::max<int32_t>(256, sampleRate / 50);
+    auto openWithBurstHint = [&](bool useFramesPerCallback,
+                                 std::shared_ptr<oboe::AudioStream>& outStream) -> oboe::Result {
+        oboe::AudioStreamBuilder builder;
+        builder.setDirection(oboe::Direction::Input)
+            ->setPerformanceMode(oboe::PerformanceMode::None)
+            ->setSharingMode(oboe::SharingMode::Shared)
+            ->setFormat(oboe::AudioFormat::I16)
+            ->setSampleRate(sampleRate)
+            ->setChannelCount(channels)
+            ->setChannelConversionAllowed(true)
+            ->setFormatConversionAllowed(true)
+            ->setSampleRateConversionQuality(oboe::SampleRateConversionQuality::Medium)
+            ->setDataCallback(this)
+            ->setErrorCallback(this);
+        if (useFramesPerCallback) {
+            builder.setFramesPerDataCallback(targetFramesPerCallback);
+        }
+        return builder.openStream(outStream);
+    };
 
     std::shared_ptr<oboe::AudioStream> stream;
-    oboe::Result result = builder.openStream(stream);
+    oboe::Result result = openWithBurstHint(true, stream);
+    if (result != oboe::Result::OK || !stream) {
+        stream.reset();
+        result = openWithBurstHint(false, stream);
+    }
     if (result != oboe::Result::OK || !stream) {
         logError("open input stream failed", result);
         return false;

@@ -15,6 +15,8 @@ class ModelsTest {
             fps = FpsOption.F90,
             codec = CodecOption.H264,
             bitrateMode = BitrateModeOption.CBR,
+            bitrateAuto = false,
+            manualBitrateKbps = DEFAULT_CBR_BITRATE_KBPS,
             audioMic = true,
             audioInternal = false,
             replayEnabled = true,
@@ -25,7 +27,7 @@ class ModelsTest {
         assertEquals("90", json.getString("fps_mode"))
         assertEquals("h264", json.getString("codec"))
         assertEquals("cbr", json.getString("bitrate_mode"))
-        assertEquals(0, json.getInt("bitrate_kbps"))
+        assertEquals(DEFAULT_CBR_BITRATE_KBPS, json.getInt("bitrate_kbps"))
         assertEquals("mp4", json.getString("container"))
         assertEquals("/tmp/out", json.getString("output_dir"))
         assertEquals("/tmp/out/rec.mp4", json.getString("output_file"))
@@ -200,5 +202,38 @@ class ModelsTest {
         )
         assertEquals(1080, lockedPortraitOnLandscapeDisplay.width)
         assertEquals(2400, lockedPortraitOnLandscapeDisplay.height)
+    }
+
+    @Test
+    fun cbrDisablesAutoBitrateAndDefaultsToTwelveMbpsManual() {
+        val cbrFromDefault = RecordingSettings(
+            bitrateMode = BitrateModeOption.CBR,
+            bitrateAuto = true,
+        ).sanitized()
+        assertFalse(cbrFromDefault.bitrateAuto)
+        assertFalse(cbrFromDefault.isBitrateAutoEffective)
+        assertEquals(DEFAULT_CBR_BITRATE_KBPS, cbrFromDefault.manualBitrateKbps)
+        assertEquals(DEFAULT_CBR_BITRATE_KBPS, cbrFromDefault.bitrateKbps)
+        assertEquals(
+            DEFAULT_CBR_BITRATE_KBPS,
+            JSONObject(cbrFromDefault.toConfigJson("/tmp", "/tmp/a.mp4")).getInt("bitrate_kbps"),
+        )
+
+        val cbrKeepHigherManual = RecordingSettings(
+            bitrateMode = BitrateModeOption.CBR,
+            bitrateAuto = true,
+            manualBitrateKbps = 16_000,
+        ).sanitized()
+        assertFalse(cbrKeepHigherManual.bitrateAuto)
+        assertEquals(16_000, cbrKeepHigherManual.manualBitrateKbps)
+
+        val vbrAuto = RecordingSettings(
+            resolution = ResolutionOption.NATIVE,
+            bitrateMode = BitrateModeOption.VBR,
+            bitrateAuto = true,
+        ).sanitized()
+        assertTrue(vbrAuto.bitrateAuto)
+        assertTrue(vbrAuto.isBitrateAutoEffective)
+        assertEquals(0, JSONObject(vbrAuto.toConfigJson("/tmp", "/tmp/b.mp4")).getInt("bitrate_kbps"))
     }
 }
