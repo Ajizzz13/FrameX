@@ -1,0 +1,519 @@
+//! JNI exports for `io.framex.app.bridge.FrameXNative`.
+//!
+//! Sessions are registered by an opaque handle. Every entry point other than
+//! `nativeRelease` and `nativeGetStats` expects a live handle and degrades to
+//! a safe default when the handle is unknown.
+
+use crate::session::{now_ms, Session};
+use jni::objects::{GlobalRef, JByteArray, JObject, JString, JValue};
+use jni::sys::{jboolean, jbyteArray, jfloat, jint, jlong, jstring, JNI_FALSE, JNI_TRUE};
+use jni::JNIEnv;
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+
+/// `GlobalRef` is only touched while a JNI call frame with an attached thread
+/// is active, so moving it across the registry mutex is sound.
+struct CallbackRef(GlobalRef);
+unsafe impl Send for CallbackRef {}
+
+type SessionHandle = Arc<Mutex<Session>>;
+
+fn sessions() -> &'static Mutex<HashMap<i64, SessionHandle>> {
+    static SESSIONS: OnceLock<Mutex<HashMap<i64, SessionHandle>>> = OnceLock::new();
+    SESSIONS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn callbacks() -> &'static Mutex<HashMap<i64, CallbackRef>> {
+    static CALLBACKS: OnceLock<Mutex<HashMap<i64, CallbackRef>>> = OnceLock::new();
+    CALLBACKS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+static NEXT_HANDLE: AtomicI64 = AtomicI64::new(1);
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn session_for(handle: jlong) -> Option<SessionHandle> {
+    lock(sessions()).get(&(handle as i64)).cloned()
+}
+
+fn java_string(env: &mut JNIEnv, value: &JString) -> Result<String, String> {
+    env.get_string(value)
+        .map(Into::into)
+        .map_err(|err| format!("invalid Java string: {err}"))
+}
+
+fn callback_for(handle: jlong) -> Option<GlobalRef> {
+    lock(callbacks())
+        .get(&(handle as i64))
+        .map(|entry| entry.0.clone())
+}
+
+fn clear_pending_exception(env: &mut JNIEnv) {
+    if let Ok(true) = env.exception_check() {
+        let _ = env.exception_clear();
+    }
+}
+
+fn notify_replay_saved(env: &mut JNIEnv, handle: jlong, path: &str) {
+    let Some(callback) = callback_for(handle) else {
+        return;
+    };
+    let Ok(path_string) = env.new_string(path) else {
+        return;
+    };
+    let path_object: JObject = path_string.into();
+    let _ = env.call_method(
+        callback.as_obj(),
+        "onReplaySaved",
+        "(Ljava/lang/String;)V",
+        &[JValue::Object(&path_object)],
+    );
+    clear_pending_exception(env);
+}
+
+fn notify_stats(env: &mut JNIEnv, handle: jlong, stats_json: &str) {
+    let Some(callback) = callback_for(handle) else {
+        return;
+    };
+    let Ok(stats_string) = env.new_string(stats_json) else {
+        return;
+    };
+    let stats_object: JObject = stats_string.into();
+    let _ = env.call_method(
+        callback.as_obj(),
+        "onStatsUpdate",
+        "(Ljava/lang/String;)V",
+        &[JValue::Object(&stats_object)],
+    );
+    clear_pending_exception(env);
+}
+
+fn notify_error(env: &mut JNIEnv, handle: jlong, code: i32, message: &str) {
+    let Some(callback) = callback_for(handle) else {
+        return;
+    };
+    let Ok(message_string) = env.new_string(message) else {
+        return;
+    };
+    let message_object: JObject = message_string.into();
+    let _ = env.call_method(
+        callback.as_obj(),
+        "onError",
+        "(ILjava/lang/String;)V",
+        &[JValue::Int(code), JValue::Object(&message_object)],
+    );
+    clear_pending_exception(env);
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_framex_app_bridge_FrameXNative_nativeInit<'local>(
+    mut env: JNIEnv<'local>,
+    _this: JObject<'local>,
+    config_json: JString<'local>,
+) -> jlong {
+    let result = (|| -> Result<i64, String> {
+        let config = java_string(&mut env, &config_json)?;
+        let session = Session::new(&config)?;
+        let handle = NEXT_HANDLE.fetch_add(1, Ordering::SeqCst);
+        lock(sessions()).insert(handle, Arc::new(Mutex::new(session)));
+        Ok(handle)
+    })();
+    match result {
+        Ok(handle) => handle as jlong,
+        Err(message) => {
+            let _ = env.throw_new("java/lang/IllegalStateException", message);
+            0
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_framex_app_bridge_FrameXNative_nativeStart<'local>(
+    mut env: JNIEnv<'local>,
+    _this: JObject<'local>,
+    handle: jlong,
+    projection_token: jint,
+    _surface: JObject<'local>,
+) -> jboolean {
+    let Some(session) = session_for(handle) else {
+        let _ = env.throw_new(
+            "java/lang/IllegalStateException",
+            "native session handle is not valid",
+        );
+        return JNI_FALSE;
+    };
+    let result = {
+        let mut guard = lock(&session);
+        guard.start(projection_token, now_ms())
+    };
+    if result.is_ok() {
+        JNI_TRUE
+    } else {
+        JNI_FALSE
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_framex_app_bridge_FrameXNative_nativeStop<'local>(
+    _env: JNIEnv<'local>,
+    _this: JObject<'local>,
+    handle: jlong,
+) {
+    let Some(session) = session_for(handle) else {
+        return;
+    };
+    let mut guard = lock(&session);
+    let _ = guard.finish(now_ms());
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_framex_app_bridge_FrameXNative_nativeRelease<'local>(
+    _env: JNIEnv<'local>,
+    _this: JObject<'local>,
+    handle: jlong,
+) {
+    let key = handle as i64;
+    lock(callbacks()).remove(&key);
+    lock(sessions()).remove(&key);
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_framex_app_bridge_FrameXNative_nativeSaveInstantReplay<'local>(
+    mut env: JNIEnv<'local>,
+    _this: JObject<'local>,
+    handle: jlong,
+    output_path: JString<'local>,
+) -> jboolean {
+    let Some(session) = session_for(handle) else {
+        return JNI_FALSE;
+    };
+    let path = match java_string(&mut env, &output_path) {
+        Ok(path) => path,
+        Err(message) => {
+            lock(&session).set_last_error(message);
+            return JNI_FALSE;
+        }
+    };
+
+    let plan_result = {
+        let guard = lock(&session);
+        guard.extract_replay()
+    };
+    let plan = match plan_result {
+        Ok(plan) => plan,
+        Err(message) => {
+            lock(&session).set_last_error(message.clone());
+            notify_error(&mut env, handle, 2, &message);
+            return JNI_FALSE;
+        }
+    };
+
+    match Session::render_replay(&plan, &path) {
+        Ok(summary) => {
+            lock(&session).note_replay_saved();
+            notify_replay_saved(&mut env, handle, &summary.path);
+            JNI_TRUE
+        }
+        Err(message) => {
+            lock(&session).set_last_error(message.clone());
+            notify_error(&mut env, handle, 2, &message);
+            JNI_FALSE
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_framex_app_bridge_FrameXNative_nativeGetStats<'local>(
+    mut env: JNIEnv<'local>,
+    _this: JObject<'local>,
+    handle: jlong,
+) -> jstring {
+    let json = match session_for(handle) {
+        Some(session) => {
+            let guard = lock(&session);
+            guard.stats_json(now_ms())
+        }
+        None => "{}".to_string(),
+    };
+    notify_stats(&mut env, handle, &json);
+    match env.new_string(json) {
+        Ok(output) => output.into_raw(),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_framex_app_bridge_FrameXNative_nativeOnAudioData<'local>(
+    env: JNIEnv<'local>,
+    _this: JObject<'local>,
+    handle: jlong,
+    data: JByteArray<'local>,
+    length: jint,
+    pts_us: jlong,
+    is_mic: jboolean,
+) {
+    let Some(session) = session_for(handle) else {
+        return;
+    };
+    let Ok(bytes) = env.convert_byte_array(&data) else {
+        return;
+    };
+    let len = (length.max(0) as usize).min(bytes.len());
+    if len == 0 {
+        return;
+    }
+    let mut guard = lock(&session);
+    guard.on_audio_pcm(&bytes[..len], pts_us, is_mic != 0);
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_framex_app_bridge_FrameXNative_nativeDrainMixedAudio<'local>(
+    env: JNIEnv<'local>,
+    _this: JObject<'local>,
+    handle: jlong,
+    max_samples: jint,
+) -> jbyteArray {
+    let samples = match session_for(handle) {
+        Some(session) => {
+            let mut guard = lock(&session);
+            guard.drain_audio(max_samples.max(0) as usize)
+        }
+        None => Vec::new(),
+    };
+    let mut bytes = Vec::with_capacity(samples.len() * 2);
+    for sample in samples {
+        bytes.extend_from_slice(&sample.to_le_bytes());
+    }
+    match env.byte_array_from_slice(&bytes) {
+        Ok(array) => array.into_raw(),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_framex_app_bridge_FrameXNative_nativeSetCallback<'local>(
+    env: JNIEnv<'local>,
+    _this: JObject<'local>,
+    handle: jlong,
+    callback: JObject<'local>,
+) {
+    let key = handle as i64;
+    if callback.is_null() {
+        lock(callbacks()).remove(&key);
+        return;
+    }
+    match env.new_global_ref(&callback) {
+        Ok(global) => {
+            lock(callbacks()).insert(key, CallbackRef(global));
+        }
+        Err(_) => {
+            lock(callbacks()).remove(&key);
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_framex_app_bridge_FrameXNative_nativeConfigureVideo<'local>(
+    mut env: JNIEnv<'local>,
+    _this: JObject<'local>,
+    handle: jlong,
+    mime: JString<'local>,
+    width: jint,
+    height: jint,
+    csd0: JByteArray<'local>,
+    csd1: JByteArray<'local>,
+) -> jboolean {
+    let Some(session) = session_for(handle) else {
+        return JNI_FALSE;
+    };
+    let mime = match java_string(&mut env, &mime) {
+        Ok(value) => value,
+        Err(message) => {
+            lock(&session).set_last_error(message);
+            return JNI_FALSE;
+        }
+    };
+    let Ok(csd0_bytes) = env.convert_byte_array(&csd0) else {
+        lock(&session).set_last_error("cannot read video csd-0".to_string());
+        return JNI_FALSE;
+    };
+    let Ok(csd1_bytes) = env.convert_byte_array(&csd1) else {
+        lock(&session).set_last_error("cannot read video csd-1".to_string());
+        return JNI_FALSE;
+    };
+    let result = {
+        let mut guard = lock(&session);
+        guard.configure_video(&mime, width, height, &csd0_bytes, &csd1_bytes)
+    };
+    match result {
+        Ok(()) => JNI_TRUE,
+        Err(message) => {
+            lock(&session).set_last_error(message);
+            JNI_FALSE
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_framex_app_bridge_FrameXNative_nativeConfigureAudio<'local>(
+    mut env: JNIEnv<'local>,
+    _this: JObject<'local>,
+    handle: jlong,
+    mime: JString<'local>,
+    sample_rate: jint,
+    channels: jint,
+    csd: JByteArray<'local>,
+) -> jboolean {
+    let Some(session) = session_for(handle) else {
+        return JNI_FALSE;
+    };
+    let mime = match java_string(&mut env, &mime) {
+        Ok(value) => value,
+        Err(message) => {
+            lock(&session).set_last_error(message);
+            return JNI_FALSE;
+        }
+    };
+    let Ok(asc) = env.convert_byte_array(&csd) else {
+        lock(&session).set_last_error("cannot read audio csd-0".to_string());
+        return JNI_FALSE;
+    };
+    let result = {
+        let mut guard = lock(&session);
+        guard.configure_audio(&mime, sample_rate, channels, &asc)
+    };
+    match result {
+        Ok(()) => JNI_TRUE,
+        Err(message) => {
+            lock(&session).set_last_error(message);
+            JNI_FALSE
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_framex_app_bridge_FrameXNative_nativeSubmitVideoSample<'local>(
+    env: JNIEnv<'local>,
+    _this: JObject<'local>,
+    handle: jlong,
+    data: JByteArray<'local>,
+    pts_us: jlong,
+    flags: jint,
+) -> jboolean {
+    let Some(session) = session_for(handle) else {
+        return JNI_FALSE;
+    };
+    let Ok(bytes) = env.convert_byte_array(&data) else {
+        return JNI_FALSE;
+    };
+    let accepted = {
+        let mut guard = lock(&session);
+        guard.submit_video(bytes, pts_us, flags)
+    };
+    if accepted {
+        JNI_TRUE
+    } else {
+        JNI_FALSE
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_framex_app_bridge_FrameXNative_nativeSubmitAudioSample<'local>(
+    env: JNIEnv<'local>,
+    _this: JObject<'local>,
+    handle: jlong,
+    data: JByteArray<'local>,
+    pts_us: jlong,
+    sample_count: jint,
+) -> jboolean {
+    let Some(session) = session_for(handle) else {
+        return JNI_FALSE;
+    };
+    let Ok(bytes) = env.convert_byte_array(&data) else {
+        return JNI_FALSE;
+    };
+    let accepted = {
+        let mut guard = lock(&session);
+        guard.submit_audio(bytes, pts_us, sample_count.max(0) as u32)
+    };
+    if accepted {
+        JNI_TRUE
+    } else {
+        JNI_FALSE
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_framex_app_bridge_FrameXNative_nativeDisableAudio<'local>(
+    _env: JNIEnv<'local>,
+    _this: JObject<'local>,
+    handle: jlong,
+) {
+    let Some(session) = session_for(handle) else {
+        return;
+    };
+    let mut guard = lock(&session);
+    guard.disable_audio();
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_framex_app_bridge_FrameXNative_nativeReportQueueDepth<'local>(
+    _env: JNIEnv<'local>,
+    _this: JObject<'local>,
+    handle: jlong,
+    depth: jint,
+) {
+    let Some(session) = session_for(handle) else {
+        return;
+    };
+    let mut guard = lock(&session);
+    guard.report_queue_depth(depth.max(0) as u32, now_ms());
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_framex_app_bridge_FrameXNative_nativeReportThermal<'local>(
+    mut env: JNIEnv<'local>,
+    _this: JObject<'local>,
+    handle: jlong,
+    status: JString<'local>,
+    temp_c: jfloat,
+) {
+    let Some(session) = session_for(handle) else {
+        return;
+    };
+    let status = match java_string(&mut env, &status) {
+        Ok(value) => value,
+        Err(_) => return,
+    };
+    let temperature = if temp_c.is_finite() && temp_c >= 0.0 {
+        Some(temp_c)
+    } else {
+        None
+    };
+    let mut guard = lock(&session);
+    guard.report_thermal(&status, temperature);
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_framex_app_bridge_FrameXNative_nativeLastError<'local>(
+    env: JNIEnv<'local>,
+    _this: JObject<'local>,
+    handle: jlong,
+) -> jstring {
+    let message = match session_for(handle) {
+        Some(session) => {
+            let guard = lock(&session);
+            guard.last_error()
+        }
+        None => "native session handle is not valid".to_string(),
+    };
+    match env.new_string(message) {
+        Ok(output) => output.into_raw(),
+        Err(_) => std::ptr::null_mut(),
+    }
+}

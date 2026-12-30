@@ -1,0 +1,39 @@
+# Working notes and local tool configuration (not part of the repository)
+/prd.md
+/design.md
+/1d8975dc-*.md
+/CLAUDE.md
+/AGENTS.md
+/.windsurfrules
+/.agents/
+/.cursor/
+/.gemini/
+/.vscode/
+/.state-memory-mcp/
+/.github/copilot-instructions.md
+
+# Gradle and Android
+.gradle/
+/local.properties
+/.kotlin/
+build/
+**/build/
+/captures/
+*.iml
+.idea/
+*.jks
+*.keystore
+!debug.keystore
+
+# Rust
+/rust/target/
+**/*.rs.bk
+
+# Native build output
+/app/src/main/jniLibs/
+/app/.cxx/
+**/.cxx/
+
+# Operating system clutter
+.DS_Store
+Thumbs.db

@@ -1,0 +1,102 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">FrameX</string>
+
+    <string name="theme_change">Change theme</string>
+    <string name="theme_label">Theme: %1$s</string>
+    <string name="theme_system">System</string>
+    <string name="theme_light">Light</string>
+    <string name="theme_dark">Dark</string>
+
+    <string name="hero_phase_idle">Ready to record</string>
+    <string name="hero_phase_starting">Preparing</string>
+    <string name="hero_phase_recording">Recording</string>
+    <string name="hero_phase_stopping">Finishing</string>
+    <string name="hero_phase_error">Needs attention</string>
+    <string name="hero_duration_label">Duration</string>
+    <string name="hero_thermal_warning">Device is warm. Bitrate may be reduced.</string>
+    <string name="stat_game_fps">Game FPS</string>
+    <string name="stat_recorded_fps">Recorded FPS</string>
+    <string name="stat_bitrate">Bitrate</string>
+    <string name="stat_queue">Queue</string>
+    <string name="stat_dropped">Dropped frames</string>
+    <string name="stat_replay_buffer">Replay buffer</string>
+    <string name="button_start">Start recording</string>
+    <string name="button_starting">Preparing...</string>
+    <string name="button_stop">Stop</string>
+    <string name="button_save_replay">Save replay</string>
+    <string name="button_save_replay_busy">Saving replay...</string>
+    <string name="saved_file">Saved: %1$s</string>
+    <string name="saved_replay">Replay saved: %1$s</string>
+
+    <string name="setup_title">Recording setup</string>
+    <string name="setup_locked_hint">Stop recording to change these settings.</string>
+    <string name="resolution_label">Resolution</string>
+    <string name="fps_label">Frame rate</string>
+    <string name="codec_label">Codec</string>
+    <string name="bitrate_mode_label">Bitrate mode</string>
+    <string name="audio_title">Audio</string>
+    <string name="mic_title">Microphone</string>
+    <string name="mic_desc">Sound from the device microphone.</string>
+    <string name="internal_title">Internal audio</string>
+    <string name="internal_desc">Sound from apps and games that are playing.</string>
+    <string name="audio_off_note">Both sources are off. The recording will have no sound.</string>
+    <string name="replay_title">Instant replay</string>
+    <string name="replay_toggle_title">Enable replay</string>
+    <string name="replay_toggle_desc">Save the last few seconds without stopping the recording.</string>
+    <string name="replay_length_label">Replay length</string>
+    <string name="seconds_short">%1$ds</string>
+
+    <string name="event_log_title">Event log</string>
+    <string name="event_log_empty">No events yet. Start a recording to see encoder, bitrate and replay notes here.</string>
+    <string name="event_kind_encoder">Encoder</string>
+    <string name="event_kind_recording_started">Recording started</string>
+    <string name="event_kind_recording_stopped">Recording finished</string>
+    <string name="event_kind_bitrate">Bitrate</string>
+    <string name="event_kind_frames_dropped">Frames skipped</string>
+    <string name="event_kind_replay_saved">Replay saved</string>
+    <string name="event_kind_thermal">Temperature</string>
+    <string name="event_kind_audio">Audio</string>
+    <string name="event_kind_error">Issue</string>
+    <string name="event_detail_frames_dropped">%1$d frames skipped to hold the target frame rate.</string>
+
+    <string name="error_title">Check this</string>
+    <string name="error_dismiss">Dismiss</string>
+    <string name="error_projection_denied">Screen capture permission was denied. FrameX needs it to record the screen.</string>
+    <string name="error_audio_permission">Microphone permission was denied. Turn off both audio sources, or grant the permission to continue.</string>
+    <string name="error_media_projection_unavailable">Screen capture is not available. Try starting the recording again.</string>
+    <string name="error_start_failed">Recording could not start: %1$s</string>
+    <string name="error_recording_failed">Recording stopped: %1$s</string>
+    <string name="error_replay_failed">Replay could not be saved: %1$s</string>
+    <string name="error_unknown">unknown error</string>
+    <string name="error_no_encoder">No compatible video encoder on this device.</string>
+
+    <string name="audio_mic_failed">Microphone unavailable. Recording with internal audio only.</string>
+    <string name="audio_internal_failed">Internal audio unavailable. Recording with microphone only.</string>
+    <string name="audio_all_failed">Audio sources unavailable. Recording without sound.</string>
+    <string name="audio_aac_failed">Audio encoder unavailable. Recording without sound.</string>
+    <string name="audio_runtime_failed">Audio capture stopped unexpectedly. Video continues.</string>
+
+    <string name="notif_channel_name">Recording status</string>
+    <string name="notif_channel_desc">Shows recording status while FrameX captures the screen.</string>
+    <string name="notif_title">FrameX is recording</string>
+    <string name="notif_text">%1$s, %2$s</string>
+    <string name="notif_action_stop">Stop</string>
+    <string name="notif_action_replay">Save replay</string>
+
+    <string name="option_auto">Auto</string>
+    <string name="header_subtitle">Screen recorder</string>
+    <string name="hero_setup_summary">%1$s, %2$s, %3$s, %4$s</string>
+    <string name="stats_waiting">Waiting for the first frame...</string>
+    <string name="fps_value">%1$s fps</string>
+    <string name="event_detail_encoder">%1$s, %2$s, %3$dx%4$d</string>
+    <string name="event_detail_bitrate">%1$s to %2$s (%3$s)</string>
+    <string name="event_detail_thermal">Device temperature is %1$s. Bitrate may be reduced.</string>
+    <string name="event_detail_recording_stopped">Saved %1$s (%2$s)</string>
+    <string name="reason_queue_depth_high">encoder backlog</string>
+    <string name="reason_queue_depth_low">backlog cleared</string>
+    <string name="reason_thermal">device temperature</string>
+    <string name="thermal_status_fair">fair</string>
+    <string name="thermal_status_serious">hot</string>
+    <string name="thermal_status_critical">critical</string>
+</resources>

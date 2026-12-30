@@ -1,0 +1,17 @@
+[package]
+name = "framex-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "FrameX native engine: pacing, mixer, session and JNI bridge"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+framex-muxer = { path = "../framex-muxer" }
+framex-replay = { path = "../framex-replay" }
+framex-controller = { path = "../framex-controller" }
+serde.workspace = true
+serde_json.workspace = true
+jni.workspace = true

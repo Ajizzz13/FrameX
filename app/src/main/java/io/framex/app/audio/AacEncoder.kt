@@ -1,0 +1,173 @@
+package io.framex.app.audio
+
+import android.media.MediaCodec
+import android.media.MediaCodecInfo
+import android.media.MediaFormat
+
+/**
+ * Feeds interleaved 16-bit stereo PCM at 48 kHz into a platform AAC-LC
+ * encoder. Call [queuePcm] and [stop] from a single pump thread; the encoder
+ * buffers partial frames between calls. [onConfig] receives the
+ * AudioSpecificConfig once, [onFrame] receives each raw AAC access unit.
+ */
+class AacEncoder(
+    private val onConfig: (ByteArray) -> Unit,
+    private val onFrame: (data: ByteArray, ptsUs: Long, sampleCount: Int) -> Unit,
+) {
+    private val lock = Any()
+    private var codec: MediaCodec? = null
+    private var pending = ByteArray(FRAME_BYTES * 2)
+    private var pendingSize = 0
+    private var framesFed = 0L
+    private var configEmitted = false
+    private var started = false
+
+    fun start(): Boolean = synchronized(lock) {
+        if (started) return true
+        try {
+            val created = MediaCodec.createEncoderByType(MIME)
+            codec = created
+            val format = MediaFormat.createAudioFormat(MIME, SAMPLE_RATE, CHANNELS)
+            format.setInteger(
+                MediaFormat.KEY_AAC_PROFILE,
+                MediaCodecInfo.CodecProfileLevel.AACObjectLC,
+            )
+            format.setInteger(MediaFormat.KEY_BIT_RATE, BIT_RATE)
+            format.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, MAX_INPUT_SIZE)
+            created.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            created.start()
+            pendingSize = 0
+            framesFed = 0L
+            configEmitted = false
+            started = true
+            true
+        } catch (_: Throwable) {
+            releaseLocked()
+            false
+        }
+    }
+
+    /**
+     * Buffers PCM bytes and passes complete 1024-sample frames to the encoder.
+     * Returns false when the encoder failed; the caller should disable audio.
+     */
+    fun queuePcm(data: ByteArray): Boolean = synchronized(lock) {
+        if (!started) return false
+        if (data.isEmpty()) return true
+        try {
+            appendLocked(data)
+            feedInputLocked()
+            drainOutputLocked()
+            true
+        } catch (_: Throwable) {
+            releaseLocked()
+            false
+        }
+    }
+
+    fun stop() = synchronized(lock) {
+        releaseLocked()
+    }
+
+    private fun appendLocked(data: ByteArray) {
+        val needed = pendingSize + data.size
+        if (needed > pending.size) {
+            var newSize = pending.size
+            while (newSize < needed) newSize *= 2
+            pending = pending.copyOf(newSize)
+        }
+        System.arraycopy(data, 0, pending, pendingSize, data.size)
+        pendingSize = needed
+    }
+
+    private fun feedInputLocked() {
+        val encoder = codec ?: return
+        while (pendingSize >= FRAME_BYTES) {
+            val inputIndex = encoder.dequeueInputBuffer(0L)
+            if (inputIndex < 0) return
+            val input = encoder.getInputBuffer(inputIndex) ?: return
+            if (input.capacity() < FRAME_BYTES) {
+                encoder.queueInputBuffer(inputIndex, 0, 0, 0L, 0)
+                return
+            }
+            input.clear()
+            input.put(pending, 0, FRAME_BYTES)
+            val ptsUs = framesFed * FRAME_SAMPLES * 1_000_000L / SAMPLE_RATE
+            encoder.queueInputBuffer(inputIndex, 0, FRAME_BYTES, ptsUs, 0)
+            framesFed += 1L
+            val remaining = pendingSize - FRAME_BYTES
+            if (remaining > 0) {
+                System.arraycopy(pending, FRAME_BYTES, pending, 0, remaining)
+            }
+            pendingSize = remaining
+        }
+    }
+
+    private fun drainOutputLocked() {
+        val encoder = codec ?: return
+        val info = MediaCodec.BufferInfo()
+        while (true) {
+            val outputIndex = encoder.dequeueOutputBuffer(info, 0L)
+            if (outputIndex == MediaCodec.INFO_TRY_AGAIN_LATER) break
+            if (outputIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                emitFormatConfigLocked(encoder)
+                continue
+            }
+            if (outputIndex < 0) break
+            try {
+                val buffer = encoder.getOutputBuffer(outputIndex)
+                val size = info.size
+                if (buffer != null && size > 0) {
+                    buffer.position(info.offset)
+                    buffer.limit(info.offset + size)
+                    val bytes = ByteArray(size)
+                    buffer.get(bytes)
+                    if (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0) {
+                        if (!configEmitted) {
+                            configEmitted = true
+                            onConfig(bytes)
+                        }
+                    } else {
+                        onFrame(bytes, info.presentationTimeUs, FRAME_SAMPLES)
+                    }
+                }
+            } finally {
+                encoder.releaseOutputBuffer(outputIndex, false)
+            }
+        }
+    }
+
+    private fun emitFormatConfigLocked(encoder: MediaCodec) {
+        if (configEmitted) return
+        val format = encoder.outputFormat
+        val buffer = format.getByteBuffer(CSD_KEY) ?: return
+        val duplicate = buffer.duplicate()
+        val bytes = ByteArray(duplicate.remaining())
+        if (bytes.isEmpty()) return
+        duplicate.get(bytes)
+        configEmitted = true
+        onConfig(bytes)
+    }
+
+    private fun releaseLocked() {
+        val encoder = codec
+        codec = null
+        started = false
+        pendingSize = 0
+        if (encoder != null) {
+            runCatching { encoder.stop() }
+            runCatching { encoder.release() }
+        }
+    }
+
+    companion object {
+        const val SAMPLE_RATE = 48_000
+        const val CHANNELS = 2
+        const val BIT_RATE = 128_000
+        const val FRAME_SAMPLES = 1024
+        const val MIME = MediaFormat.MIMETYPE_AUDIO_AAC
+        private const val CSD_KEY = "csd-0"
+        private const val MAX_INPUT_SIZE = 16_384
+        private const val FRAME_BYTES = FRAME_SAMPLES * CHANNELS * 2
+    }
+}

@@ -1,0 +1,102 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">FrameX</string>
+
+    <string name="theme_change">Ganti tema</string>
+    <string name="theme_label">Tema: %1$s</string>
+    <string name="theme_system">Sistem</string>
+    <string name="theme_light">Terang</string>
+    <string name="theme_dark">Gelap</string>
+
+    <string name="hero_phase_idle">Siap merekam</string>
+    <string name="hero_phase_starting">Menyiapkan</string>
+    <string name="hero_phase_recording">Sedang merekam</string>
+    <string name="hero_phase_stopping">Menyelesaikan</string>
+    <string name="hero_phase_error">Perlu dicek</string>
+    <string name="hero_duration_label">Durasi</string>
+    <string name="hero_thermal_warning">Perangkat menghangat. Bitrate dapat diturunkan.</string>
+    <string name="stat_game_fps">FPS game</string>
+    <string name="stat_recorded_fps">FPS terekam</string>
+    <string name="stat_bitrate">Bitrate</string>
+    <string name="stat_queue">Antrean</string>
+    <string name="stat_dropped">Frame hilang</string>
+    <string name="stat_replay_buffer">Buffer replay</string>
+    <string name="button_start">Mulai rekam</string>
+    <string name="button_starting">Menyiapkan...</string>
+    <string name="button_stop">Hentikan</string>
+    <string name="button_save_replay">Simpan replay</string>
+    <string name="button_save_replay_busy">Menyimpan replay...</string>
+    <string name="saved_file">Tersimpan: %1$s</string>
+    <string name="saved_replay">Replay tersimpan: %1$s</string>
+
+    <string name="setup_title">Pengaturan rekaman</string>
+    <string name="setup_locked_hint">Hentikan rekaman untuk mengubah pengaturan ini.</string>
+    <string name="resolution_label">Resolusi</string>
+    <string name="fps_label">Laju frame</string>
+    <string name="codec_label">Codec</string>
+    <string name="bitrate_mode_label">Mode bitrate</string>
+    <string name="audio_title">Audio</string>
+    <string name="mic_title">Mikrofon</string>
+    <string name="mic_desc">Suara dari mikrofon perangkat.</string>
+    <string name="internal_title">Audio internal</string>
+    <string name="internal_desc">Suara dari aplikasi dan game yang sedang diputar.</string>
+    <string name="audio_off_note">Kedua sumber mati. Rekaman tidak akan memiliki suara.</string>
+    <string name="replay_title">Replay instan</string>
+    <string name="replay_toggle_title">Aktifkan replay</string>
+    <string name="replay_toggle_desc">Simpan beberapa detik terakhir tanpa menghentikan rekaman.</string>
+    <string name="replay_length_label">Panjang replay</string>
+    <string name="seconds_short">%1$d dtk</string>
+
+    <string name="event_log_title">Catatan kejadian</string>
+    <string name="event_log_empty">Belum ada kejadian. Mulai rekam untuk melihat catatan encoder, bitrate, dan replay di sini.</string>
+    <string name="event_kind_encoder">Encoder</string>
+    <string name="event_kind_recording_started">Rekaman dimulai</string>
+    <string name="event_kind_recording_stopped">Rekaman selesai</string>
+    <string name="event_kind_bitrate">Bitrate</string>
+    <string name="event_kind_frames_dropped">Frame dilewati</string>
+    <string name="event_kind_replay_saved">Replay tersimpan</string>
+    <string name="event_kind_thermal">Suhu</string>
+    <string name="event_kind_audio">Audio</string>
+    <string name="event_kind_error">Kendala</string>
+    <string name="event_detail_frames_dropped">%1$d frame dilewati untuk menjaga laju frame target.</string>
+
+    <string name="error_title">Perlu dicek</string>
+    <string name="error_dismiss">Tutup</string>
+    <string name="error_projection_denied">Izin tangkapan layar ditolak. FrameX memerlukannya untuk merekam layar.</string>
+    <string name="error_audio_permission">Izin mikrofon ditolak. Matikan kedua sumber audio, atau berikan izin untuk melanjutkan.</string>
+    <string name="error_media_projection_unavailable">Tangkapan layar tidak tersedia. Coba mulai rekaman lagi.</string>
+    <string name="error_start_failed">Rekaman gagal dimulai: %1$s</string>
+    <string name="error_recording_failed">Rekaman terhenti: %1$s</string>
+    <string name="error_replay_failed">Replay gagal disimpan: %1$s</string>
+    <string name="error_unknown">kesalahan tidak diketahui</string>
+    <string name="error_no_encoder">Tidak ada encoder video yang cocok di perangkat ini.</string>
+
+    <string name="audio_mic_failed">Mikrofon tidak tersedia. Merekam dengan audio internal saja.</string>
+    <string name="audio_internal_failed">Audio internal tidak tersedia. Merekam dengan mikrofon saja.</string>
+    <string name="audio_all_failed">Sumber audio tidak tersedia. Merekam tanpa suara.</string>
+    <string name="audio_aac_failed">Encoder audio tidak tersedia. Merekam tanpa suara.</string>
+    <string name="audio_runtime_failed">Tangkapan audio berhenti mendadak. Video tetap berjalan.</string>
+
+    <string name="notif_channel_name">Status rekaman</string>
+    <string name="notif_channel_desc">Menampilkan status saat FrameX menangkap layar.</string>
+    <string name="notif_title">FrameX sedang merekam</string>
+    <string name="notif_text">%1$s, %2$s</string>
+    <string name="notif_action_stop">Hentikan</string>
+    <string name="notif_action_replay">Simpan replay</string>
+
+    <string name="option_auto">Otomatis</string>
+    <string name="header_subtitle">Perekam layar</string>
+    <string name="hero_setup_summary">%1$s, %2$s, %3$s, %4$s</string>
+    <string name="stats_waiting">Menunggu frame pertama...</string>
+    <string name="fps_value">%1$s fps</string>
+    <string name="event_detail_encoder">%1$s, %2$s, %3$dx%4$d</string>
+    <string name="event_detail_bitrate">%1$s ke %2$s (%3$s)</string>
+    <string name="event_detail_thermal">Suhu perangkat %1$s. Bitrate dapat diturunkan.</string>
+    <string name="event_detail_recording_stopped">Tersimpan %1$s (%2$s)</string>
+    <string name="reason_queue_depth_high">antrean encoder</string>
+    <string name="reason_queue_depth_low">antrean lancar</string>
+    <string name="reason_thermal">suhu perangkat</string>
+    <string name="thermal_status_fair">hangat</string>
+    <string name="thermal_status_serious">panas</string>
+    <string name="thermal_status_critical">kritis</string>
+</resources>

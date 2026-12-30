@@ -1,0 +1,9 @@
+[package]
+name = "framex-replay"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Memory-mapped circular replay buffer for FrameX"
+
+[dependencies]
+memmap2.workspace = true

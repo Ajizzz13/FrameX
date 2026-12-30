@@ -1,0 +1,8 @@
+[package]
+name = "framex-controller"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Adaptive bitrate and thermal controller for FrameX"
+
+[dependencies]

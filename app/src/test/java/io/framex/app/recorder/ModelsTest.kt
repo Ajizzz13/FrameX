@@ -1,0 +1,120 @@
+package io.framex.app.recorder
+
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ModelsTest {
+    @Test
+    fun configJsonCarriesEveryNativeField() {
+        val settings = RecordingSettings(
+            resolution = ResolutionOption.P720,
+            fps = FpsOption.F90,
+            codec = CodecOption.H264,
+            bitrateMode = BitrateModeOption.CBR,
+            audioMic = true,
+            audioInternal = false,
+            replayEnabled = true,
+            replaySeconds = 15,
+        )
+        val json = JSONObject(settings.toConfigJson("/tmp/out", "/tmp/out/rec.mp4"))
+        assertEquals("720p", json.getString("resolution"))
+        assertEquals("90", json.getString("fps_mode"))
+        assertEquals("h264", json.getString("codec"))
+        assertEquals("cbr", json.getString("bitrate_mode"))
+        assertEquals(0, json.getInt("bitrate_kbps"))
+        assertEquals("mp4", json.getString("container"))
+        assertEquals("/tmp/out", json.getString("output_dir"))
+        assertEquals("/tmp/out/rec.mp4", json.getString("output_file"))
+        val audio = json.getJSONObject("audio")
+        assertTrue(audio.getBoolean("enabled"))
+        assertTrue(audio.getBoolean("mic"))
+        assertFalse(audio.getBoolean("internal"))
+        val replay = json.getJSONObject("instant_replay")
+        assertTrue(replay.getBoolean("enabled"))
+        assertEquals(15, replay.getInt("seconds"))
+    }
+
+    @Test
+    fun disabledAudioStillMarksSectionDisabled() {
+        val settings = RecordingSettings(audioMic = false, audioInternal = false)
+        val audio = JSONObject(settings.toConfigJson("/tmp", "/tmp/a.mp4")).getJSONObject("audio")
+        assertFalse(audio.getBoolean("enabled"))
+        assertFalse(settings.audioEnabled)
+    }
+
+    @Test
+    fun replaySecondsAreSanitizedToKnownChoices() {
+        assertEquals(30, RecordingSettings(replaySeconds = 45).sanitized().replaySeconds)
+        assertEquals(60, RecordingSettings(replaySeconds = 60).sanitized().replaySeconds)
+        assertEquals(15, RecordingSettings(replaySeconds = 15).sanitized().replaySeconds)
+    }
+
+    @Test
+    fun statsParserReadsNativeSnapshot() {
+        val raw = """
+            {
+              "state": "recording",
+              "uptime_ms": 12500,
+              "game_fps_estimated": 59,
+              "recorded_fps": 58.4,
+              "bitrate_current_kbps": 7200,
+              "bitrate_target_kbps": 8000,
+              "queue_depth": 2,
+              "frames_dropped": 3,
+              "frames_encoded": 700,
+              "thermal_status": "fair",
+              "thermal_temp_c": 46.5,
+              "replay_buffer_used_kb": 2048,
+              "replay_buffer_capacity_kb": 8192,
+              "replay_saved_count": 1,
+              "output_file": "/tmp/rec.mp4",
+              "codec_mime": "video/hevc",
+              "resolution": "1080p",
+              "fps_mode": "auto",
+              "audio_enabled": true,
+              "last_bitrate_change_reason": "queue_depth_high",
+              "error": null
+            }
+        """.trimIndent()
+        val stats = StatsParser.parse(raw)!!
+        assertEquals("recording", stats.state)
+        assertEquals(12_500L, stats.uptimeMs)
+        assertEquals(59, stats.gameFpsEstimated)
+        assertEquals(58.4f, stats.recordedFps, 0.01f)
+        assertEquals(7200, stats.bitrateCurrentKbps)
+        assertEquals("HEVC", stats.codecLabel)
+        assertEquals(46.5f, stats.thermalTempC!!, 0.01f)
+        assertTrue(stats.isThermalWarning)
+        assertNull(stats.error)
+    }
+
+    @Test
+    fun statsParserHandlesNullTemperatureAndBadJson() {
+        val stats = StatsParser.parse(
+            """{"state":"recording","thermal_status":"nominal","thermal_temp_c":null}""",
+        )!!
+        assertNull(stats.thermalTempC)
+        assertFalse(stats.isThermalWarning)
+        assertNull(StatsParser.parse("not json"))
+        assertNull(StatsParser.parse(""))
+        assertNull(StatsParser.parse("""{"uptime_ms": 5}"""))
+    }
+
+    @Test
+    fun thermalWarningTriggersFromStatusOrTemperature() {
+        assertTrue(RecorderStats(thermalStatus = "serious").isThermalWarning)
+        assertTrue(RecorderStats(thermalStatus = "critical").isThermalWarning)
+        assertTrue(RecorderStats(thermalStatus = "fair", thermalTempC = 45f).isThermalWarning)
+        assertFalse(RecorderStats(thermalStatus = "fair", thermalTempC = 44.9f).isThermalWarning)
+    }
+
+    @Test
+    fun settingsSanitizeReplayLengthOnLoad() {
+        val state = RecorderUiState(settings = RecordingSettings(replaySeconds = 99).sanitized())
+        assertEquals(30, state.settings.replaySeconds)
+    }
+}
