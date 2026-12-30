@@ -37,6 +37,11 @@
     <string name="orientation_landscape">Landscape</string>
     <string name="fps_label">Frame rate</string>
     <string name="codec_label">Codec</string>
+    <string name="encoder_profile_label">Encoder profile</string>
+    <string name="encoder_profile_game">Game</string>
+    <string name="encoder_profile_balanced">Balanced / UI</string>
+    <string name="encoder_profile_game_hint">Realtime priority and full operating rate for responsive gameplay.</string>
+    <string name="encoder_profile_balanced_hint">Yields encoder priority and operating rate to reduce scroll lag in standard apps and system UI.</string>
     <string name="bitrate_mode_label">Bitrate mode</string>
     <string name="audio_title">Audio</string>
     <string name="mic_title">Microphone</string>

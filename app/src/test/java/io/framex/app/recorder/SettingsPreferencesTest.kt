@@ -40,6 +40,7 @@ class SettingsPreferencesTest {
             orientation = OrientationOption.LANDSCAPE,
             fps = FpsOption.F90,
             codec = CodecOption.HEVC,
+            encoderProfile = EncoderProfileOption.BALANCED,
             bitrateMode = BitrateModeOption.CBR,
             bitrateAuto = false,
             manualBitrateKbps = 24_000,
@@ -64,6 +65,7 @@ class SettingsPreferencesTest {
                 resolution = ResolutionOption.P720,
                 orientation = OrientationOption.PORTRAIT,
                 fps = FpsOption.F60,
+                encoderProfile = EncoderProfileOption.BALANCED,
                 thermalProtection = false,
             )
         }
@@ -72,6 +74,7 @@ class SettingsPreferencesTest {
         assertEquals(ResolutionOption.P720, reloaded.resolution)
         assertEquals(OrientationOption.PORTRAIT, reloaded.orientation)
         assertEquals(FpsOption.F60, reloaded.fps)
+        assertEquals(EncoderProfileOption.BALANCED, reloaded.encoderProfile)
         assertEquals(false, reloaded.thermalProtection)
 
         // Simulate a fresh launch with in-memory state reset to defaults.

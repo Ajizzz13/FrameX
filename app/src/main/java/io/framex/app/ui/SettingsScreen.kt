@@ -42,6 +42,7 @@ import io.framex.app.recorder.BitrateModeOption
 import io.framex.app.recorder.BitrateSelectionOption
 import io.framex.app.recorder.CodecOption
 import io.framex.app.recorder.DEFAULT_CBR_BITRATE_KBPS
+import io.framex.app.recorder.EncoderProfileOption
 import io.framex.app.recorder.FpsOption
 import io.framex.app.recorder.MAX_BITRATE_KBPS
 import io.framex.app.recorder.MIN_BITRATE_KBPS
@@ -155,6 +156,32 @@ fun SettingsScreen(
                 onSelect = { option ->
                     RecorderRepository.updateSettings { it.copy(codec = option) }
                 },
+            )
+            OptionChips(
+                label = stringResource(R.string.encoder_profile_label),
+                options = EncoderProfileOption.entries,
+                selected = settings.encoderProfile,
+                enabled = editable,
+                optionText = { option ->
+                    when (option) {
+                        EncoderProfileOption.GAME -> stringResource(R.string.encoder_profile_game)
+                        EncoderProfileOption.BALANCED -> stringResource(R.string.encoder_profile_balanced)
+                    }
+                },
+                onSelect = { option ->
+                    RecorderRepository.updateSettings { it.copy(encoderProfile = option) }
+                },
+            )
+            Text(
+                text = stringResource(
+                    if (settings.encoderProfile.isGame) {
+                        R.string.encoder_profile_game_hint
+                    } else {
+                        R.string.encoder_profile_balanced_hint
+                    },
+                ),
+                style = FrameXType.caption,
+                color = colors.inkMuted,
             )
             OptionChips(
                 label = stringResource(R.string.bitrate_mode_label),

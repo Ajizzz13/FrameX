@@ -720,8 +720,12 @@ class RecordingService : Service() {
                     setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
                     setInteger(MediaFormat.KEY_BIT_RATE, settings.bitrateKbps * 1000)
                     setInteger(MediaFormat.KEY_FRAME_RATE, frameRate)
-                    setInteger(MediaFormat.KEY_OPERATING_RATE, frameRate)
-                    setInteger(MediaFormat.KEY_PRIORITY, 0)
+                    if (settings.encoderProfile.isGame) {
+                        setInteger(MediaFormat.KEY_OPERATING_RATE, frameRate)
+                        setInteger(MediaFormat.KEY_PRIORITY, 0)
+                    } else {
+                        setInteger(MediaFormat.KEY_PRIORITY, 1)
+                    }
                     // Only cap raw input frames pre-encode when the VirtualDisplay runs faster than
                     // the chosen FPS target, avoiding jitter drops when Hz matches or is below FPS.
                     if (!settings.fps.isAuto && activeDisplayHz > settings.fps.hintFps + 1f) {
@@ -1573,6 +1577,7 @@ class RecordingService : Service() {
         private const val EXTRA_ORIENTATION = "extra_orientation"
         private const val EXTRA_FPS = "extra_fps"
         private const val EXTRA_CODEC = "extra_codec"
+        private const val EXTRA_ENCODER_PROFILE = "extra_encoder_profile"
         private const val EXTRA_BITRATE_MODE = "extra_bitrate_mode"
         private const val EXTRA_BITRATE_AUTO = "extra_bitrate_auto"
         private const val EXTRA_MANUAL_BITRATE_KBPS = "extra_manual_bitrate_kbps"
@@ -1606,6 +1611,7 @@ class RecordingService : Service() {
             putExtra(EXTRA_ORIENTATION, settings.orientation.key)
             putExtra(EXTRA_FPS, settings.fps.key)
             putExtra(EXTRA_CODEC, settings.codec.key)
+            putExtra(EXTRA_ENCODER_PROFILE, settings.encoderProfile.key)
             putExtra(EXTRA_BITRATE_MODE, settings.bitrateMode.key)
             putExtra(EXTRA_BITRATE_AUTO, settings.bitrateAuto)
             putExtra(EXTRA_MANUAL_BITRATE_KBPS, settings.manualBitrateKbps)
@@ -1627,6 +1633,9 @@ class RecordingService : Service() {
             orientation = OrientationOption.fromKey(intent.getStringExtra(EXTRA_ORIENTATION)),
             fps = FpsOption.fromKey(intent.getStringExtra(EXTRA_FPS)),
             codec = CodecOption.fromKey(intent.getStringExtra(EXTRA_CODEC)),
+            encoderProfile = EncoderProfileOption.fromKey(
+                intent.getStringExtra(EXTRA_ENCODER_PROFILE),
+            ),
             bitrateMode = BitrateModeOption.fromKey(intent.getStringExtra(EXTRA_BITRATE_MODE)),
             bitrateAuto = intent.getBooleanExtra(EXTRA_BITRATE_AUTO, true),
             manualBitrateKbps = intent.getIntExtra(
