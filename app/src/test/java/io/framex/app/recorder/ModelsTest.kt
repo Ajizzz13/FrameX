@@ -130,4 +130,23 @@ class ModelsTest {
         val state = RecorderUiState(settings = RecordingSettings(replaySeconds = 99).sanitized())
         assertEquals(30, state.settings.replaySeconds)
     }
+
+    @Test
+    fun manualBitrateSerializesAndClampsToNativeLimits() {
+        val autoSettings = RecordingSettings(resolution = ResolutionOption.P720, bitrateAuto = true)
+        assertEquals(4_500, autoSettings.bitrateKbps)
+        assertEquals(0, JSONObject(autoSettings.toConfigJson("/tmp", "/tmp/a.mp4")).getInt("bitrate_kbps"))
+
+        val manual = RecordingSettings(bitrateAuto = false, manualBitrateKbps = 12_000)
+        assertEquals(12_000, manual.bitrateKbps)
+        assertEquals(12_000, JSONObject(manual.toConfigJson("/tmp", "/tmp/a.mp4")).getInt("bitrate_kbps"))
+
+        val tooLow = RecordingSettings(bitrateAuto = false, manualBitrateKbps = 100).sanitized()
+        assertEquals(MIN_BITRATE_KBPS, tooLow.manualBitrateKbps)
+        assertEquals(MIN_BITRATE_KBPS, tooLow.bitrateKbps)
+
+        val tooHigh = RecordingSettings(bitrateAuto = false, manualBitrateKbps = 250_000).sanitized()
+        assertEquals(MAX_BITRATE_KBPS, tooHigh.manualBitrateKbps)
+        assertEquals(MAX_BITRATE_KBPS, tooHigh.bitrateKbps)
+    }
 }

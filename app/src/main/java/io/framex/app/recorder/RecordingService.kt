@@ -1312,6 +1312,8 @@ class RecordingService : Service() {
         private const val EXTRA_REFRESH_RATE = "extra_refresh_rate"
         private const val EXTRA_CODEC = "extra_codec"
         private const val EXTRA_BITRATE_MODE = "extra_bitrate_mode"
+        private const val EXTRA_BITRATE_AUTO = "extra_bitrate_auto"
+        private const val EXTRA_MANUAL_BITRATE_KBPS = "extra_manual_bitrate_kbps"
         private const val EXTRA_AUDIO_MIC = "extra_audio_mic"
         private const val EXTRA_AUDIO_INTERNAL = "extra_audio_internal"
         private const val EXTRA_REPLAY_ENABLED = "extra_replay_enabled"
@@ -1336,6 +1338,8 @@ class RecordingService : Service() {
             putExtra(EXTRA_REFRESH_RATE, settings.refreshRate.key)
             putExtra(EXTRA_CODEC, settings.codec.key)
             putExtra(EXTRA_BITRATE_MODE, settings.bitrateMode.key)
+            putExtra(EXTRA_BITRATE_AUTO, settings.bitrateAuto)
+            putExtra(EXTRA_MANUAL_BITRATE_KBPS, settings.manualBitrateKbps)
             putExtra(EXTRA_AUDIO_MIC, settings.audioMic)
             putExtra(EXTRA_AUDIO_INTERNAL, settings.audioInternal)
             putExtra(EXTRA_REPLAY_ENABLED, settings.replayEnabled)
@@ -1354,6 +1358,11 @@ class RecordingService : Service() {
             refreshRate = RefreshRateOption.fromKey(intent.getStringExtra(EXTRA_REFRESH_RATE)),
             codec = CodecOption.fromKey(intent.getStringExtra(EXTRA_CODEC)),
             bitrateMode = BitrateModeOption.fromKey(intent.getStringExtra(EXTRA_BITRATE_MODE)),
+            bitrateAuto = intent.getBooleanExtra(EXTRA_BITRATE_AUTO, true),
+            manualBitrateKbps = intent.getIntExtra(
+                EXTRA_MANUAL_BITRATE_KBPS,
+                ResolutionOption.P1080.defaultBitrateKbps,
+            ),
             audioMic = intent.getBooleanExtra(EXTRA_AUDIO_MIC, true),
             audioInternal = intent.getBooleanExtra(EXTRA_AUDIO_INTERNAL, true),
             replayEnabled = intent.getBooleanExtra(EXTRA_REPLAY_ENABLED, true),

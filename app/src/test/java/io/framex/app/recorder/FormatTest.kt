@@ -74,4 +74,13 @@ class FormatTest {
             publicMediaPath("/$PUBLIC_DOWNLOADS_FOLDER/", "/replay_20231114_221320.mp4"),
         )
     }
+
+    @Test
+    fun fileSizeUsesReadableUnits() {
+        assertEquals("0 B", formatFileSize(-10L))
+        assertEquals("512 B", formatFileSize(512L))
+        assertEquals("4 KB", formatFileSize(4L * 1024L))
+        assertEquals("2.5 MB", formatFileSize((2.5 * 1024 * 1024).toLong()))
+        assertEquals("1.50 GB", formatFileSize((1.5 * 1024 * 1024 * 1024).toLong()))
+    }
 }

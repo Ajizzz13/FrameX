@@ -67,3 +67,17 @@ const val PUBLIC_DOWNLOADS_FOLDER = "Download/FrameX"
 
 fun publicMediaPath(folder: String, displayName: String): String =
     "${folder.trim('/')}/${displayName.trimStart('/')}"
+
+fun formatFileSize(bytes: Long): String {
+    val safe = bytes.coerceAtLeast(0L)
+    return when {
+        safe >= 1024L * 1024L * 1024L ->
+            String.format(Locale.getDefault(), "%.2f GB", safe / (1024.0 * 1024.0 * 1024.0))
+        safe >= 1024L * 1024L ->
+            String.format(Locale.getDefault(), "%.1f MB", safe / (1024.0 * 1024.0))
+        safe >= 1024L ->
+            String.format(Locale.getDefault(), "%d KB", safe / 1024L)
+        else ->
+            String.format(Locale.getDefault(), "%d B", safe)
+    }
+}

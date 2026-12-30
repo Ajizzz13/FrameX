@@ -93,7 +93,7 @@
 
     <string name="option_auto">Otomatis</string>
     <string name="header_subtitle">Perekam layar</string>
-    <string name="hero_setup_summary">%1$s, %2$s, %3$s, %4$s, %5$s</string>
+    <string name="hero_setup_summary">%1$s, %2$s, %3$s, %4$s, %5$s, %6$s</string>
     <string name="stats_waiting">Menunggu frame pertama...</string>
     <string name="fps_value">%1$s fps</string>
     <string name="refresh_value">%1$s Hz</string>
@@ -107,4 +107,46 @@
     <string name="thermal_status_fair">hangat</string>
     <string name="thermal_status_serious">panas</string>
     <string name="thermal_status_critical">kritis</string>
+
+    <string name="nav_record">Rekam</string>
+    <string name="nav_gallery">Galeri</string>
+    <string name="nav_settings">Pengaturan</string>
+    <string name="open_settings">Buka pengaturan</string>
+    <string name="open_gallery">Buka galeri</string>
+
+    <string name="bitrate_target_label">Bitrate video</string>
+    <string name="bitrate_option_auto">Otomatis</string>
+    <string name="bitrate_option_manual">Manual</string>
+    <string name="bitrate_auto_hint">Otomatis memilih %1$s untuk %2$s dan menyesuaikan saat merekam.</string>
+    <string name="bitrate_manual_value">%1$s (%2$d kbps)</string>
+    <string name="bitrate_manual_input_label">Bitrate manual (kbps)</string>
+    <string name="bitrate_manual_input_hint">Rentang: %1$d sampai %2$d kbps</string>
+    <string name="bitrate_manual_input_error">Masukkan angka antara %1$d dan %2$d kbps.</string>
+    <string name="bitrate_presets_label">Preset cepat</string>
+    <string name="bitrate_preset_mbps">%1$d Mbps</string>
+
+    <string name="gallery_title">Galeri</string>
+    <string name="gallery_subtitle">%1$d video di Movies/FrameX atau Download/FrameX.</string>
+    <string name="gallery_subtitle_one">1 video di Movies/FrameX atau Download/FrameX.</string>
+    <string name="gallery_refresh">Muat ulang</string>
+    <string name="gallery_filter_all">Semua</string>
+    <string name="gallery_filter_recordings">Rekaman</string>
+    <string name="gallery_filter_replays">Replay</string>
+    <string name="gallery_type_recording">Rekaman</string>
+    <string name="gallery_type_replay">Replay</string>
+    <string name="gallery_empty_title">Belum ada video</string>
+    <string name="gallery_empty_desc">Rekaman selesai dan replay instan yang tersimpan di Movies/FrameX atau Download/FrameX akan muncul di sini.</string>
+    <string name="gallery_empty_filtered">Tidak ada video yang cocok dengan filter ini.</string>
+    <string name="gallery_loading">Memuat video...</string>
+    <string name="gallery_action_play">Putar</string>
+    <string name="gallery_action_share">Bagikan</string>
+    <string name="gallery_action_delete">Hapus</string>
+    <string name="gallery_delete_title">Hapus video?</string>
+    <string name="gallery_delete_message">%1$s akan dihapus permanen dari perangkat.</string>
+    <string name="gallery_delete_confirm">Hapus</string>
+    <string name="gallery_delete_cancel">Batal</string>
+    <string name="gallery_error_load">Tidak dapat memuat video dari penyimpanan.</string>
+    <string name="gallery_error_open">Tidak ada aplikasi pemutar video untuk membuka file ini.</string>
+    <string name="gallery_error_share">Tidak dapat membagikan video ini.</string>
+    <string name="gallery_error_delete">Tidak dapat menghapus video ini.</string>
 </resources>

@@ -1,12 +1,18 @@
 package io.framex.app.ui
 
 import android.content.Context
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextReplacement
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.framex.app.R
@@ -54,7 +60,10 @@ class RecorderScreenTest {
         replayClicks = 0
     }
 
-    private fun setScreen(theme: ThemeMode = ThemeMode.LIGHT) {
+    private fun setScreen(
+        theme: ThemeMode = ThemeMode.LIGHT,
+        initialTab: RecorderTab = RecorderTab.RECORD,
+    ) {
         compose.setContent {
             FrameXTheme(themeMode = theme) {
                 RecorderScreen(
@@ -63,6 +72,7 @@ class RecorderScreenTest {
                     onStart = { startClicks += 1 },
                     onStop = { stopClicks += 1 },
                     onSaveReplay = { replayClicks += 1 },
+                    initialTab = initialTab,
                 )
             }
         }
@@ -73,8 +83,16 @@ class RecorderScreenTest {
         compose.waitForIdle()
     }
 
+    private fun clickTab(labelRes: Int) {
+        val label = context.getString(labelRes)
+        compose.onNode(
+            hasText(label) and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab),
+        ).performClick()
+        compose.waitForIdle()
+    }
+
     @Test
-    fun idleScreenDrivesStartThemeAndEverySetupControl() {
+    fun idleScreenDrivesStartThemeAndSettingsControlsIncludingManualBitrate() {
         setScreen(ThemeMode.LIGHT)
 
         compose.onNodeWithText(context.getString(R.string.button_start)).performClick()
@@ -82,6 +100,8 @@ class RecorderScreenTest {
 
         compose.onNodeWithContentDescription("Theme: Light").performClick()
         assertEquals(1, themeClicks)
+
+        clickTab(R.string.nav_settings)
 
         clickText("720p")
         assertEquals(ResolutionOption.P720, RecorderRepository.state.value.settings.resolution)
@@ -104,6 +124,19 @@ class RecorderScreenTest {
         clickText("CBR")
         assertEquals(BitrateModeOption.CBR, RecorderRepository.state.value.settings.bitrateMode)
 
+        assertTrue(RecorderRepository.state.value.settings.bitrateAuto)
+        clickText(context.getString(R.string.bitrate_option_manual))
+        assertFalse(RecorderRepository.state.value.settings.bitrateAuto)
+
+        clickText("16 Mbps")
+        assertEquals(16_000, RecorderRepository.state.value.settings.manualBitrateKbps)
+
+        compose.onNodeWithText(context.getString(R.string.bitrate_manual_input_label))
+            .performScrollTo()
+            .performTextReplacement("24500")
+        compose.waitForIdle()
+        assertEquals(24_500, RecorderRepository.state.value.settings.manualBitrateKbps)
+
         clickText(context.getString(R.string.mic_title))
         assertFalse(RecorderRepository.state.value.settings.audioMic)
 
@@ -124,7 +157,30 @@ class RecorderScreenTest {
     }
 
     @Test
-    fun recordingShowsTimerReplayAndThermalBadgeAndKeepsRecording() {
+    fun galleryTabShowsEmptyStateAndFilterChips() {
+        setScreen(ThemeMode.LIGHT)
+
+        clickTab(R.string.nav_gallery)
+        val emptyTitle = context.getString(R.string.gallery_empty_title)
+        compose.waitUntil(timeoutMillis = 5_000L) {
+            compose.onAllNodesWithText(emptyTitle).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText(emptyTitle)
+            .performScrollTo()
+            .assertIsDisplayed()
+        compose.onNodeWithText(context.getString(R.string.gallery_filter_recordings))
+            .performScrollTo()
+            .performClick()
+        compose.onNodeWithText(context.getString(R.string.gallery_filter_replays))
+            .performScrollTo()
+            .performClick()
+        compose.onNodeWithText(context.getString(R.string.gallery_refresh))
+            .performScrollTo()
+            .assertIsDisplayed()
+    }
+
+    @Test
+    fun recordingShowsTimerReplayAndThermalBadgeAndLocksSettings() {
         RecorderRepository.beginStart()
         RecorderRepository.onRecordingStarted("rec_test.mp4")
         RecorderRepository.onStats(
@@ -147,9 +203,6 @@ class RecorderScreenTest {
         compose.onNodeWithText(context.getString(R.string.hero_thermal_warning))
             .performScrollTo()
             .assertIsDisplayed()
-        compose.onNodeWithText(context.getString(R.string.setup_locked_hint))
-            .performScrollTo()
-            .assertIsDisplayed()
 
         compose.onNodeWithText(context.getString(R.string.button_stop))
             .performScrollTo()
@@ -160,9 +213,6 @@ class RecorderScreenTest {
             .performScrollTo()
             .performClick()
         assertEquals(1, replayClicks)
-
-        clickText("720p")
-        assertEquals(ResolutionOption.P1080, RecorderRepository.state.value.settings.resolution)
 
         RecorderRepository.setSavingReplay(true)
         compose.waitForIdle()
@@ -182,8 +232,14 @@ class RecorderScreenTest {
             .performScrollTo()
             .assertIsDisplayed()
         compose.onNodeWithContentDescription("Theme: Dark")
+            .assertIsDisplayed()
+
+        clickTab(R.string.nav_settings)
+        compose.onNodeWithText(context.getString(R.string.setup_locked_hint))
             .performScrollTo()
             .assertIsDisplayed()
+        clickText("720p")
+        assertEquals(ResolutionOption.P1080, RecorderRepository.state.value.settings.resolution)
     }
 
     @Test

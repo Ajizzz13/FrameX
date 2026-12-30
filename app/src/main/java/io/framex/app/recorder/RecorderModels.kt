@@ -79,27 +79,56 @@ enum class BitrateModeOption(val key: String, val label: String) {
 
 val replayLengthChoices: List<Int> = listOf(15, 30, 60)
 
+const val MIN_BITRATE_KBPS = 500
+const val MAX_BITRATE_KBPS = 100_000
+const val SLIDER_MAX_BITRATE_KBPS = 50_000
+const val BITRATE_SLIDER_STEP_KBPS = 500
+
+val manualBitratePresetsKbps: List<Int> = listOf(
+    2_000,
+    4_000,
+    8_000,
+    12_000,
+    16_000,
+    24_000,
+    32_000,
+    50_000,
+)
+
+enum class BitrateSelectionOption(val isAuto: Boolean) {
+    AUTO(true),
+    MANUAL(false),
+}
+
 data class RecordingSettings(
     val resolution: ResolutionOption = ResolutionOption.P1080,
     val fps: FpsOption = FpsOption.AUTO,
     val refreshRate: RefreshRateOption = RefreshRateOption.AUTO,
     val codec: CodecOption = CodecOption.AUTO,
     val bitrateMode: BitrateModeOption = BitrateModeOption.VBR,
+    val bitrateAuto: Boolean = true,
+    val manualBitrateKbps: Int = ResolutionOption.P1080.defaultBitrateKbps,
     val audioMic: Boolean = true,
     val audioInternal: Boolean = true,
     val replayEnabled: Boolean = true,
     val replaySeconds: Int = 30,
 ) {
     val audioEnabled: Boolean get() = audioMic || audioInternal
-    val bitrateKbps: Int get() = resolution.defaultBitrateKbps
+    val bitrateKbps: Int
+        get() = if (bitrateAuto) {
+            resolution.defaultBitrateKbps
+        } else {
+            manualBitrateKbps.coerceIn(MIN_BITRATE_KBPS, MAX_BITRATE_KBPS)
+        }
 
     fun sanitized(): RecordingSettings = copy(
+        manualBitrateKbps = manualBitrateKbps.coerceIn(MIN_BITRATE_KBPS, MAX_BITRATE_KBPS),
         replaySeconds = if (replaySeconds in replayLengthChoices) replaySeconds else 30,
     )
 
     /**
      * Builds the config JSON consumed by the native session. `bitrate_kbps` is
-     * zero so the native side picks its auto bitrate for the resolution.
+     * zero in auto mode so the native side picks its default for the resolution.
      */
     fun toConfigJson(outputDir: String, outputFile: String): String {
         val audio = JSONObject()
@@ -114,7 +143,7 @@ data class RecordingSettings(
             .put("fps_mode", fps.key)
             .put("codec", codec.key)
             .put("bitrate_mode", bitrateMode.key)
-            .put("bitrate_kbps", 0)
+            .put("bitrate_kbps", if (bitrateAuto) 0 else bitrateKbps)
             .put("audio", audio)
             .put("instant_replay", replay)
             .put("container", "mp4")

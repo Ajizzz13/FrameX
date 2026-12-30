@@ -93,7 +93,7 @@
 
     <string name="option_auto">Auto</string>
     <string name="header_subtitle">Screen recorder</string>
-    <string name="hero_setup_summary">%1$s, %2$s, %3$s, %4$s, %5$s</string>
+    <string name="hero_setup_summary">%1$s, %2$s, %3$s, %4$s, %5$s, %6$s</string>
     <string name="stats_waiting">Waiting for the first frame...</string>
     <string name="fps_value">%1$s fps</string>
     <string name="refresh_value">%1$s Hz</string>
@@ -107,4 +107,46 @@
     <string name="thermal_status_fair">fair</string>
     <string name="thermal_status_serious">hot</string>
     <string name="thermal_status_critical">critical</string>
+
+    <string name="nav_record">Record</string>
+    <string name="nav_gallery">Gallery</string>
+    <string name="nav_settings">Settings</string>
+    <string name="open_settings">Open settings</string>
+    <string name="open_gallery">Open gallery</string>
+
+    <string name="bitrate_target_label">Video bitrate</string>
+    <string name="bitrate_option_auto">Auto</string>
+    <string name="bitrate_option_manual">Manual</string>
+    <string name="bitrate_auto_hint">Auto selects %1$s for %2$s and adjusts during recording.</string>
+    <string name="bitrate_manual_value">%1$s (%2$d kbps)</string>
+    <string name="bitrate_manual_input_label">Custom bitrate (kbps)</string>
+    <string name="bitrate_manual_input_hint">Range: %1$d to %2$d kbps</string>
+    <string name="bitrate_manual_input_error">Enter a value between %1$d and %2$d kbps.</string>
+    <string name="bitrate_presets_label">Quick presets</string>
+    <string name="bitrate_preset_mbps">%1$d Mbps</string>
+
+    <string name="gallery_title">Gallery</string>
+    <string name="gallery_subtitle">%1$d videos in Movies/FrameX or Download/FrameX.</string>
+    <string name="gallery_subtitle_one">1 video in Movies/FrameX or Download/FrameX.</string>
+    <string name="gallery_refresh">Refresh</string>
+    <string name="gallery_filter_all">All</string>
+    <string name="gallery_filter_recordings">Recordings</string>
+    <string name="gallery_filter_replays">Replays</string>
+    <string name="gallery_type_recording">Recording</string>
+    <string name="gallery_type_replay">Replay</string>
+    <string name="gallery_empty_title">No videos yet</string>
+    <string name="gallery_empty_desc">Finished recordings and instant replays saved to Movies/FrameX or Download/FrameX will appear here.</string>
+    <string name="gallery_empty_filtered">No videos match this filter.</string>
+    <string name="gallery_loading">Loading videos...</string>
+    <string name="gallery_action_play">Play</string>
+    <string name="gallery_action_share">Share</string>
+    <string name="gallery_action_delete">Delete</string>
+    <string name="gallery_delete_title">Delete video?</string>
+    <string name="gallery_delete_message">This will permanently remove %1$s from your device.</string>
+    <string name="gallery_delete_confirm">Delete</string>
+    <string name="gallery_delete_cancel">Cancel</string>
+    <string name="gallery_error_load">Could not load videos from storage.</string>
+    <string name="gallery_error_open">No video player app found to open this file.</string>
+    <string name="gallery_error_share">Could not share this video.</string>
+    <string name="gallery_error_delete">Could not delete this video.</string>
 </resources>
