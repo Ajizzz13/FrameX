@@ -97,6 +97,7 @@ Instant replay snapshots the recent fragments from the ring buffer into a separa
 
 - Rust unit tests cover config validation, frame pacing, the audio mixer, fragmented MP4 output, session state transitions, replay extraction, and the adaptive bitrate controller.
 - JVM unit tests cover duration and size formatting, stats parsing, settings locking, event log ordering, and theme mode persistence.
+- Compose interaction tests run on Robolectric and click through the recorder screen: start, theme cycling, every setup chip, audio and replay toggles, stop, save replay, replay saved feedback, thermal warning while recording, error guidance, and dismiss.
 - Instrumented device tests are not part of the repository because recording behavior depends on hardware encoders and projection consent.
 
 ## License
