@@ -410,7 +410,7 @@ private fun StatsGrid(stats: RecorderStats, replayEnabled: Boolean) {
                 rowCells.forEach { (label, value) ->
                     Column(modifier = Modifier.weight(1f)) {
                         Text(text = label, style = FrameXType.caption, color = colors.onDarkMuted)
-                        Text(text = value, style = NumericStyle, color = colors.onDark)
+                        Text(text = value, style = FrameXType.numeric, color = colors.onDark)
                     }
                 }
                 if (rowCells.size == 1) {

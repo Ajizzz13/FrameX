@@ -90,6 +90,7 @@ object FrameXType {
         lineHeight = 25.sp,
         letterSpacing = (-0.374).sp,
     )
+    val numeric = bodyStrong.copy(fontFeatureSettings = "tnum")
     val caption = TextStyle(
         fontFamily = InterFamily,
         fontWeight = FontWeight.Normal,
@@ -126,5 +127,3 @@ object FrameXType {
         letterSpacing = (-0.12).sp,
     )
 }
-
-val NumericStyle = FrameXType.bodyStrong.copy(fontFeatureSettings = "tnum")
