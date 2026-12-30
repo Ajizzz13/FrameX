@@ -23,7 +23,6 @@ import io.framex.app.recorder.RecorderPhase
 import io.framex.app.recorder.RecorderRepository
 import io.framex.app.recorder.RecorderStats
 import io.framex.app.recorder.RecordingSettings
-import io.framex.app.recorder.RefreshRateOption
 import io.framex.app.recorder.ResolutionOption
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -111,15 +110,6 @@ class RecorderScreenTest {
 
         clickText("60 fps")
         assertEquals(FpsOption.F60, RecorderRepository.state.value.settings.fps)
-
-        clickText("90 Hz")
-        assertEquals(RefreshRateOption.HZ90, RecorderRepository.state.value.settings.refreshRate)
-
-        clickText("120 Hz")
-        assertEquals(RefreshRateOption.HZ120, RecorderRepository.state.value.settings.refreshRate)
-
-        clickText("144 Hz")
-        assertEquals(RefreshRateOption.HZ144, RecorderRepository.state.value.settings.refreshRate)
 
         clickText("HEVC")
         assertEquals(CodecOption.HEVC, RecorderRepository.state.value.settings.codec)

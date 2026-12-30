@@ -33,8 +33,6 @@
     <string name="setup_locked_hint">Hentikan rekaman untuk mengubah pengaturan ini.</string>
     <string name="resolution_label">Resolusi</string>
     <string name="fps_label">Laju frame</string>
-    <string name="refresh_rate_label">Refresh layar</string>
-    <string name="refresh_rate_legacy_note">Refresh tetap membutuhkan Android 14 atau lebih baru. Versi lama memakai bawaan sistem.</string>
     <string name="codec_label">Codec</string>
     <string name="bitrate_mode_label">Mode bitrate</string>
     <string name="audio_title">Audio</string>
@@ -66,10 +64,7 @@
     <string name="event_kind_audio">Audio</string>
     <string name="event_kind_error">Kendala</string>
     <string name="event_detail_frames_dropped">%1$d frame dilewati untuk menjaga laju frame target.</string>
-    <string name="event_detail_refresh_applied">Layar virtual pada %1$d Hz.</string>
     <string name="event_detail_refresh_default">Layar virtual memakai jalur standar sistem.</string>
-    <string name="event_detail_refresh_fallback">Permintaan refresh tidak diterapkan. Memakai bawaan sistem.</string>
-    <string name="event_detail_refresh_legacy">Refresh tetap membutuhkan Android 14 atau lebih baru. Memakai bawaan sistem.</string>
 
     <string name="error_title">Perlu dicek</string>
     <string name="error_dismiss">Tutup</string>
@@ -99,10 +94,9 @@
     <string name="option_auto">Otomatis</string>
     <string name="option_native">Native</string>
     <string name="header_subtitle">Perekam layar</string>
-    <string name="hero_setup_summary">%1$s, %2$s, %3$s, %4$s, %5$s, %6$s</string>
+    <string name="hero_setup_summary">%1$s, %2$s, %3$s, %4$s, %5$s</string>
     <string name="stats_waiting">Menunggu frame pertama...</string>
     <string name="fps_value">%1$s fps</string>
-    <string name="refresh_value">%1$s Hz</string>
     <string name="event_detail_encoder">%1$s, %2$s, %3$dx%4$d</string>
     <string name="event_detail_bitrate">%1$s ke %2$s (%3$s)</string>
     <string name="event_detail_thermal">Suhu perangkat %1$s. Bitrate dapat diturunkan.</string>

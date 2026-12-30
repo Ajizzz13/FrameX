@@ -38,7 +38,6 @@ class SettingsPreferencesTest {
         val expected = RecordingSettings(
             resolution = ResolutionOption.NATIVE,
             fps = FpsOption.F90,
-            refreshRate = RefreshRateOption.HZ60,
             codec = CodecOption.HEVC,
             bitrateMode = BitrateModeOption.CBR,
             bitrateAuto = false,
@@ -63,7 +62,6 @@ class SettingsPreferencesTest {
             it.copy(
                 resolution = ResolutionOption.P720,
                 fps = FpsOption.F60,
-                refreshRate = RefreshRateOption.HZ60,
                 thermalProtection = false,
             )
         }
@@ -71,7 +69,6 @@ class SettingsPreferencesTest {
         val reloaded = store.load()
         assertEquals(ResolutionOption.P720, reloaded.resolution)
         assertEquals(FpsOption.F60, reloaded.fps)
-        assertEquals(RefreshRateOption.HZ60, reloaded.refreshRate)
         assertEquals(false, reloaded.thermalProtection)
 
         // Simulate a fresh launch with in-memory state reset to defaults.

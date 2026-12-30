@@ -601,11 +601,6 @@ private fun setupSummary(settings: RecordingSettings): String {
     } else {
         stringResource(R.string.fps_value, settings.fps.label)
     }
-    val refresh = if (settings.refreshRate.isAuto) {
-        stringResource(R.string.option_auto)
-    } else {
-        stringResource(R.string.refresh_value, settings.refreshRate.label)
-    }
     val codec = if (settings.codec == CodecOption.AUTO) {
         stringResource(R.string.option_auto)
     } else {
@@ -620,7 +615,6 @@ private fun setupSummary(settings: RecordingSettings): String {
         R.string.hero_setup_summary,
         resolution,
         fps,
-        refresh,
         codec,
         settings.bitrateMode.label,
         bitrate,

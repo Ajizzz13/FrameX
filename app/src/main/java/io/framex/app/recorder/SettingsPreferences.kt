@@ -16,9 +16,6 @@ class SettingsPreferences(private val prefs: SharedPreferences) {
             fps = FpsOption.fromKey(
                 prefs.getString(KEY_FPS, defaults.fps.key),
             ),
-            refreshRate = RefreshRateOption.fromKey(
-                prefs.getString(KEY_REFRESH_RATE, defaults.refreshRate.key),
-            ),
             codec = CodecOption.fromKey(
                 prefs.getString(KEY_CODEC, defaults.codec.key),
             ),
@@ -46,7 +43,6 @@ class SettingsPreferences(private val prefs: SharedPreferences) {
         prefs.edit()
             .putString(KEY_RESOLUTION, safe.resolution.key)
             .putString(KEY_FPS, safe.fps.key)
-            .putString(KEY_REFRESH_RATE, safe.refreshRate.key)
             .putString(KEY_CODEC, safe.codec.key)
             .putString(KEY_BITRATE_MODE, safe.bitrateMode.key)
             .putBoolean(KEY_BITRATE_AUTO, safe.bitrateAuto)
@@ -64,7 +60,6 @@ class SettingsPreferences(private val prefs: SharedPreferences) {
 
         private const val KEY_RESOLUTION = "settings_resolution"
         private const val KEY_FPS = "settings_fps"
-        private const val KEY_REFRESH_RATE = "settings_refresh_rate"
         private const val KEY_CODEC = "settings_codec"
         private const val KEY_BITRATE_MODE = "settings_bitrate_mode"
         private const val KEY_BITRATE_AUTO = "settings_bitrate_auto"

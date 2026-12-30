@@ -2,7 +2,6 @@
 
 package io.framex.app.ui
 
-import android.os.Build
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -47,7 +46,6 @@ import io.framex.app.recorder.MAX_BITRATE_KBPS
 import io.framex.app.recorder.MIN_BITRATE_KBPS
 import io.framex.app.recorder.RecorderRepository
 import io.framex.app.recorder.RecorderUiState
-import io.framex.app.recorder.RefreshRateOption
 import io.framex.app.recorder.ResolutionOption
 import io.framex.app.recorder.SLIDER_MAX_BITRATE_KBPS
 import io.framex.app.recorder.formatBitrate
@@ -124,31 +122,6 @@ fun SettingsScreen(
                     RecorderRepository.updateSettings { it.copy(fps = option) }
                 },
             )
-            Column(verticalArrangement = Arrangement.spacedBy(Space.xs)) {
-                OptionChips(
-                    label = stringResource(R.string.refresh_rate_label),
-                    options = RefreshRateOption.entries,
-                    selected = settings.refreshRate,
-                    enabled = editable,
-                    optionText = { option ->
-                        if (option.isAuto) {
-                            stringResource(R.string.option_auto)
-                        } else {
-                            stringResource(R.string.refresh_value, option.label)
-                        }
-                    },
-                    onSelect = { option ->
-                        RecorderRepository.updateSettings { it.copy(refreshRate = option) }
-                    },
-                )
-                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                    Text(
-                        text = stringResource(R.string.refresh_rate_legacy_note),
-                        style = FrameXType.caption,
-                        color = colors.inkMuted,
-                    )
-                }
-            }
             OptionChips(
                 label = stringResource(R.string.codec_label),
                 options = CodecOption.entries,
