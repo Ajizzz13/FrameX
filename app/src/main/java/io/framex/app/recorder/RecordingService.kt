@@ -693,8 +693,13 @@ class RecordingService : Service() {
         )
     }
 
-    private fun isHardwareEncoder(info: MediaCodecInfo): Boolean =
-        info.isHardwareAccelerated && !info.isSoftwareOnly
+    private fun isHardwareEncoder(info: MediaCodecInfo): Boolean {
+        if (info.isSoftwareOnly) return false
+        val name = info.name.lowercase()
+        return !name.startsWith("c2.android.") &&
+            !name.startsWith("omx.google.") &&
+            !name.startsWith("c2.google.")
+    }
 
     private fun findHardwareEncoderCandidates(mime: String): List<MediaCodecInfo> {
         val infos = try {
@@ -702,11 +707,13 @@ class RecordingService : Service() {
         } catch (_: Throwable) {
             return emptyList()
         }
-        return infos.filter { info ->
-            info.isEncoder &&
-                isHardwareEncoder(info) &&
-                info.supportedTypes.any { it.equals(mime, ignoreCase = true) }
-        }
+        return infos
+            .filter { info ->
+                info.isEncoder &&
+                    isHardwareEncoder(info) &&
+                    info.supportedTypes.any { it.equals(mime, ignoreCase = true) }
+            }
+            .sortedByDescending { it.isHardwareAccelerated }
     }
 
     private fun createVideoEncoder(size: CaptureDimensions): CreatedEncoder {
@@ -763,13 +770,24 @@ class RecordingService : Service() {
             }
         }
 
+        // Pass 3: let hardware encoders validate configure() directly when capability tables
+        // reject non-16-aligned capture dimensions (e.g. 1920x844 on MediaTek C2 encoders).
+        for ((mime, label, infos) in hardwareByMime) {
+            for (info in infos) {
+                if (info.name in tried) continue
+                tried.add(info.name)
+                Log.w(TAG, "Trying hardware encoder ${info.name} ($label) without capability match for ${size.width}x${size.height}@${frameRate}fps")
+                val result = tryConfigureVideoEncoder(info, mime, label, size, frameRate, activeDisplayHz)
+                if (result.first != null) return result.first!!
+                lastError = result.second
+            }
+        }
+
         val failureMessage = lastError ?: run {
             val requestedLabel = candidates.joinToString("/") { it.second }
-            "No hardware $requestedLabel encoder supports ${size.width}x${size.height}@${frameRate}fps"
+            "${getString(R.string.error_no_encoder)} ($requestedLabel ${size.width}x${size.height}@${frameRate}fps)"
         }
-        throw RecordingFailure(
-            if (settings.codec == CodecOption.AUTO) getString(R.string.error_no_encoder) else failureMessage,
-        )
+        throw RecordingFailure(failureMessage)
     }
 
     private fun tryConfigureVideoEncoder(
@@ -831,7 +849,9 @@ class RecordingService : Service() {
             runCatching { createdSurface?.release() }
             runCatching { createdCodec?.release() }
             runCatching { thread?.quitSafely() }
-            null to (t.message ?: t.javaClass.simpleName)
+            val reason = t.message ?: t.javaClass.simpleName
+            Log.w(TAG, "Hardware encoder ${info.name} ($label) failed for ${size.width}x${size.height}@${frameRate}fps: $reason")
+            null to "$label (${info.name}): $reason"
         }
     }
 
