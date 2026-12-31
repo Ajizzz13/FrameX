@@ -1,6 +1,6 @@
 # Third-party notices
 
-FrameX is distributed under the MIT License (see `LICENSE`). The application and its native engine use or adapt the following third-party components.
+FrameX is distributed under the PolyForm Noncommercial License 1.0.0 (see `LICENSE`). The application and its native engine use or adapt the following third-party components.
 
 ## Oboe
 

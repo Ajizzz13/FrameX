@@ -155,4 +155,9 @@
     <string name="gallery_error_open">No video player app found to open this file.</string>
     <string name="gallery_error_share">Could not share this video.</string>
     <string name="gallery_error_delete">Could not delete this video.</string>
+
+    <string name="language_section_title">Language</string>
+    <string name="language_label">App language</string>
+    <string name="language_english">English</string>
+    <string name="language_indonesian">Indonesia</string>
 </resources>

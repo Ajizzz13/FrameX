@@ -51,6 +51,8 @@ import io.framex.app.audio.OboeMicCapture
 import io.framex.app.audio.PlaybackCaptureSource
 import io.framex.app.bridge.FrameXNative
 import io.framex.app.bridge.RecorderCallback
+import io.framex.app.ui.readSavedAppLanguage
+import io.framex.app.ui.wrapWithAppLanguage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -80,6 +82,11 @@ import kotlin.math.roundToInt
  * capture into the Rust mixer before AAC encoding.
  */
 class RecordingService : Service() {
+
+    override fun attachBaseContext(newBase: Context) {
+        val language = newBase.readSavedAppLanguage()
+        super.attachBaseContext(newBase.wrapWithAppLanguage(language))
+    }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val lifecycleMutex = Mutex()
@@ -1667,9 +1674,9 @@ class RecordingService : Service() {
             ),
             audioMic = intent.getBooleanExtra(EXTRA_AUDIO_MIC, true),
             audioInternal = intent.getBooleanExtra(EXTRA_AUDIO_INTERNAL, true),
-            replayEnabled = intent.getBooleanExtra(EXTRA_REPLAY_ENABLED, true),
+            replayEnabled = intent.getBooleanExtra(EXTRA_REPLAY_ENABLED, false),
             replaySeconds = intent.getIntExtra(EXTRA_REPLAY_SECONDS, 30),
-            thermalProtection = intent.getBooleanExtra(EXTRA_THERMAL_PROTECTION, true),
+            thermalProtection = intent.getBooleanExtra(EXTRA_THERMAL_PROTECTION, false),
         ).sanitized()
     }
 }

@@ -69,6 +69,8 @@ fun RecorderScreen(
     onSaveReplay: () -> Unit,
     modifier: Modifier = Modifier,
     initialTab: RecorderTab = RecorderTab.RECORD,
+    appLanguage: AppLanguage = AppLanguage.ENGLISH,
+    onSelectLanguage: (AppLanguage) -> Unit = {},
 ) {
     val state by RecorderRepository.state.collectAsStateWithLifecycle()
     val colors = LocalFrameXColors.current
@@ -110,7 +112,11 @@ fun RecorderScreen(
                             refreshSignal = "${state.lastOutputName.orEmpty()}|${state.lastReplayName.orEmpty()}",
                         )
 
-                        RecorderTab.SETTINGS -> SettingsScreen(state = state)
+                        RecorderTab.SETTINGS -> SettingsScreen(
+                            state = state,
+                            appLanguage = appLanguage,
+                            onSelectLanguage = onSelectLanguage,
+                        )
                     }
                 }
 

@@ -59,6 +59,8 @@ import kotlin.math.roundToInt
 fun SettingsScreen(
     state: RecorderUiState,
     modifier: Modifier = Modifier,
+    appLanguage: AppLanguage = AppLanguage.ENGLISH,
+    onSelectLanguage: (AppLanguage) -> Unit = {},
 ) {
     val colors = LocalFrameXColors.current
     val metrics = LocalFrameXMetrics.current
@@ -279,6 +281,28 @@ fun SettingsScreen(
                     color = colors.inkMuted,
                 )
             }
+        }
+        Spacer(Modifier.height(metrics.blockGap))
+        Column(verticalArrangement = Arrangement.spacedBy(Space.xs)) {
+            Text(
+                text = stringResource(R.string.language_section_title),
+                style = FrameXType.tagline,
+                color = colors.ink,
+                modifier = Modifier.semantics { heading() },
+            )
+            OptionChips(
+                label = stringResource(R.string.language_label),
+                options = AppLanguage.entries,
+                selected = appLanguage,
+                enabled = editable,
+                optionText = { option ->
+                    when (option) {
+                        AppLanguage.ENGLISH -> stringResource(R.string.language_english)
+                        AppLanguage.INDONESIAN -> stringResource(R.string.language_indonesian)
+                    }
+                },
+                onSelect = onSelectLanguage,
+            )
         }
         Spacer(Modifier.height(metrics.sectionGap))
     }

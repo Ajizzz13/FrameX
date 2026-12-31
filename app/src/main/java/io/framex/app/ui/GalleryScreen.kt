@@ -69,8 +69,9 @@ import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.util.Locale
 
-private val DATE_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("dd MMM yyyy, HH:mm")
+private const val DATE_PATTERN = "dd MMM yyyy, HH:mm"
 
 @Composable
 fun GalleryScreen(
@@ -373,9 +374,10 @@ private fun GalleryVideoCard(
     } else {
         stringResource(R.string.gallery_type_recording)
     }
-    val dateLabel = remember(video.dateAddedMs) {
+    val locale = Locale.getDefault()
+    val dateLabel = remember(video.dateAddedMs, locale) {
         if (video.dateAddedMs > 0L) {
-            DATE_FORMATTER.format(
+            DateTimeFormatter.ofPattern(DATE_PATTERN, locale).format(
                 Instant.ofEpochMilli(video.dateAddedMs).atZone(ZoneId.systemDefault()),
             )
         } else {

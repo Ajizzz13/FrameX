@@ -166,24 +166,23 @@ class RecorderScreenTest {
             .performScrollTo()
             .assertIsDisplayed()
 
+        assertFalse(RecorderRepository.state.value.settings.replayEnabled)
+        clickText(context.getString(R.string.replay_toggle_title))
+        assertTrue(RecorderRepository.state.value.settings.replayEnabled)
         clickText("30s")
-        val replayBefore = RecorderRepository.state.value.settings.replayEnabled
-        clickText(context.getString(R.string.replay_toggle_title))
-        assertEquals(!replayBefore, RecorderRepository.state.value.settings.replayEnabled)
 
         clickText(context.getString(R.string.replay_toggle_title))
-        assertEquals(replayBefore, RecorderRepository.state.value.settings.replayEnabled)
-        compose.onNodeWithText("30s").performScrollTo().assertIsDisplayed()
+        assertFalse(RecorderRepository.state.value.settings.replayEnabled)
 
-        assertTrue(RecorderRepository.state.value.settings.thermalProtection)
-        clickText(context.getString(R.string.thermal_toggle_title))
         assertFalse(RecorderRepository.state.value.settings.thermalProtection)
         compose.onNodeWithText(context.getString(R.string.thermal_off_note))
             .performScrollTo()
             .assertIsDisplayed()
-
         clickText(context.getString(R.string.thermal_toggle_title))
         assertTrue(RecorderRepository.state.value.settings.thermalProtection)
+
+        clickText(context.getString(R.string.thermal_toggle_title))
+        assertFalse(RecorderRepository.state.value.settings.thermalProtection)
     }
 
     @Test
@@ -211,6 +210,9 @@ class RecorderScreenTest {
 
     @Test
     fun recordingShowsTimerReplayAndThermalBadgeAndLocksSettings() {
+        RecorderRepository.loadSettings(
+            RecordingSettings(replayEnabled = true, thermalProtection = true),
+        )
         RecorderRepository.beginStart()
         RecorderRepository.onRecordingStarted("rec_test.mp4")
         RecorderRepository.onStats(

@@ -67,10 +67,12 @@ To sign a release build with your own key, set `FRAMEX_KEYSTORE_PATH`, `FRAMEX_K
 
 ### Continuous integration
 
-Every push and pull request runs two jobs on GitHub Actions:
+Every push to `main`, version tag (`v*`), and pull request runs two jobs on GitHub Actions:
 
 1. **Rust engine**: `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, and `cargo test --workspace`.
-2. **Android APK**: installs the NDK and CMake, cross-compiles the Rust libraries, runs `./gradlew testDebugUnitTest lintDebug assembleRelease`, and uploads the release APK as an artifact.
+2. **Android APK**: installs the NDK and CMake, cross-compiles the Rust libraries, runs `./gradlew testDebugUnitTest lintDebug assembleRelease`, packages the universal APK with a `.sha256` checksum, and uploads both as an artifact.
+
+When the four release signing secrets (`FRAMEX_KEYSTORE_BASE64`, `FRAMEX_KEYSTORE_PASSWORD`, `FRAMEX_KEY_ALIAS`, and `FRAMEX_KEY_PASSWORD`) are configured, pushing to `main` (if the `v<versionName>` release does not exist yet) or pushing a `v*` tag automatically publishes a GitHub Release with the signed universal APK and its SHA-256 checksum.
 
 The workflows can also be started manually from the Actions tab.
 
@@ -104,4 +106,4 @@ Instant replay renders the recent fragments from the ring buffer into a private 
 
 ## License
 
-FrameX source code is released under the MIT License. See `LICENSE` and `THIRD_PARTY_NOTICES.md` for third-party components.
+FrameX source code is licensed under the PolyForm Noncommercial License 1.0.0 (noncommercial use only). See `LICENSE` and `THIRD_PARTY_NOTICES.md` for third-party components.

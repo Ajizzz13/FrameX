@@ -3,6 +3,8 @@ name: Build
 on:
   push:
     branches: [main]
+    tags:
+      - "v*"
   pull_request:
   workflow_dispatch:
 
@@ -53,8 +55,30 @@ jobs:
     name: Android APK
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    outputs:
+      version_name: ${{ steps.version.outputs.version_name }}
+      release_tag: ${{ steps.version.outputs.release_tag }}
+      apk_name: ${{ steps.package.outputs.apk_name }}
+      checksum_name: ${{ steps.package.outputs.checksum_name }}
+      release_signed: ${{ steps.signing.outputs.release_signed }}
     steps:
       - uses: actions/checkout@v4
+
+      - name: Read app version
+        id: version
+        run: |
+          VERSION_NAME="$(sed -nE 's/^[[:space:]]*versionName[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' app/build.gradle.kts | head -n 1)"
+          if [ -z "${VERSION_NAME}" ]; then
+            echo "Failed to read versionName from app/build.gradle.kts" >&2
+            exit 1
+          fi
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            RELEASE_TAG="${GITHUB_REF_NAME}"
+          else
+            RELEASE_TAG="v${VERSION_NAME}"
+          fi
+          echo "version_name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
+          echo "release_tag=${RELEASE_TAG}" >> "$GITHUB_OUTPUT"
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -98,12 +122,23 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
 
       - name: Restore release keystore
+        id: signing
         env:
           KEYSTORE_BASE64: ${{ secrets.FRAMEX_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.FRAMEX_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.FRAMEX_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.FRAMEX_KEY_PASSWORD }}
         run: |
-          if [ -n "${KEYSTORE_BASE64}" ]; then
-            echo "${KEYSTORE_BASE64}" | base64 --decode > "${RUNNER_TEMP}/framex-release.jks"
+          if [ -n "${KEYSTORE_BASE64}" ] && [ -n "${KEYSTORE_PASSWORD}" ] && [ -n "${KEY_ALIAS}" ] && [ -n "${KEY_PASSWORD}" ]; then
+            printf '%s' "${KEYSTORE_BASE64}" | tr -d '\r\n ' | base64 --decode > "${RUNNER_TEMP}/framex-release.jks"
             echo "FRAMEX_KEYSTORE_PATH=${RUNNER_TEMP}/framex-release.jks" >> "$GITHUB_ENV"
+            echo "release_signed=true" >> "$GITHUB_OUTPUT"
+          elif [ -n "${KEYSTORE_BASE64}" ] || [ -n "${KEYSTORE_PASSWORD}" ] || [ -n "${KEY_ALIAS}" ] || [ -n "${KEY_PASSWORD}" ]; then
+            echo "::error::Incomplete release signing secrets. Set FRAMEX_KEYSTORE_BASE64, FRAMEX_KEYSTORE_PASSWORD, FRAMEX_KEY_ALIAS, and FRAMEX_KEY_PASSWORD together."
+            exit 1
+          else
+            echo "::warning::Release signing secrets are not set. Building with debug fallback signature; GitHub Release publishing will be skipped."
+            echo "release_signed=false" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Unit tests, lint and release build
@@ -113,11 +148,33 @@ jobs:
           FRAMEX_KEY_PASSWORD: ${{ secrets.FRAMEX_KEY_PASSWORD }}
         run: ./gradlew --no-daemon testDebugUnitTest lintDebug assembleRelease
 
-      - name: Upload APK
+      - name: Package universal APK and SHA-256 checksum
+        id: package
+        env:
+          RELEASE_TAG: ${{ steps.version.outputs.release_tag }}
+        run: |
+          APK_SRC="$(find app/build/outputs/apk/release -maxdepth 1 -type f -name '*.apk' | head -n 1)"
+          if [ -z "${APK_SRC}" ]; then
+            echo "No release APK found in app/build/outputs/apk/release" >&2
+            exit 1
+          fi
+          APK_NAME="FrameX-${RELEASE_TAG}-universal.apk"
+          CHECKSUM_NAME="${APK_NAME}.sha256"
+          rm -rf dist
+          mkdir -p dist
+          cp "${APK_SRC}" "dist/${APK_NAME}"
+          (cd dist && sha256sum "${APK_NAME}" > "${CHECKSUM_NAME}")
+          cat "dist/${CHECKSUM_NAME}"
+          echo "apk_name=${APK_NAME}" >> "$GITHUB_OUTPUT"
+          echo "checksum_name=${CHECKSUM_NAME}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload APK and checksum
         uses: actions/upload-artifact@v4
         with:
           name: framex-release-apk
-          path: app/build/outputs/apk/release/*.apk
+          path: |
+            dist/*.apk
+            dist/*.sha256
           if-no-files-found: error
 
       - name: Upload build reports
@@ -130,3 +187,72 @@ jobs:
             app/build/outputs/logs/
           if-no-files-found: ignore
           retention-days: 7
+
+  release:
+    name: GitHub Release
+    needs: [rust, android]
+    if: >-
+      github.event_name != 'pull_request' &&
+      (startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/main')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Verify release signing
+        env:
+          RELEASE_SIGNED: ${{ needs.android.outputs.release_signed }}
+        run: |
+          if [ "${RELEASE_SIGNED}" != "true" ]; then
+            if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+              echo "::error::Cannot publish release tag ${GITHUB_REF_NAME} without release signing secrets."
+              exit 1
+            fi
+            echo "::notice::Skipping automatic GitHub Release until release signing secrets are configured."
+          fi
+
+      - name: Download release assets
+        if: needs.android.outputs.release_signed == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: framex-release-apk
+          path: dist
+
+      - name: Create or update GitHub Release
+        if: needs.android.outputs.release_signed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.android.outputs.release_tag }}
+          APK_NAME: ${{ needs.android.outputs.apk_name }}
+          CHECKSUM_NAME: ${{ needs.android.outputs.checksum_name }}
+        run: |
+          SHA256_VALUE="$(awk '{print $1}' "dist/${CHECKSUM_NAME}")"
+          NOTES_FILE="${RUNNER_TEMP}/release-notes.md"
+          {
+            echo "### Assets"
+            echo "- \`${APK_NAME}\` (universal APK: \`arm64-v8a\`, \`armeabi-v7a\`, \`x86_64\`)"
+            echo "- \`${CHECKSUM_NAME}\`"
+            echo ""
+            echo "### SHA-256"
+            echo "\`\`\`text"
+            echo "${SHA256_VALUE}  ${APK_NAME}"
+            echo "\`\`\`"
+            echo ""
+            echo "### License"
+            echo "PolyForm Noncommercial License 1.0.0 (noncommercial use only)."
+          } > "${NOTES_FILE}"
+
+          if gh release view "${RELEASE_TAG}" >/dev/null 2>&1; then
+            if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+              echo "Updating assets on existing release ${RELEASE_TAG}..."
+              gh release upload "${RELEASE_TAG}" "dist/${APK_NAME}" "dist/${CHECKSUM_NAME}" --clobber
+            else
+              echo "Release ${RELEASE_TAG} already exists; skipping automatic creation on push to main."
+            fi
+          else
+            gh release create "${RELEASE_TAG}" \
+              "dist/${APK_NAME}" \
+              "dist/${CHECKSUM_NAME}" \
+              --target "${GITHUB_SHA}" \
+              --title "FrameX ${RELEASE_TAG}" \
+              --notes-file "${NOTES_FILE}"
+          fi

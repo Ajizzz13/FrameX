@@ -21,13 +21,23 @@ import io.framex.app.recorder.EventKind
 import io.framex.app.recorder.RecorderRepository
 import io.framex.app.recorder.RecordingService
 import io.framex.app.recorder.SettingsPreferences
+import io.framex.app.ui.AppLanguage
 import io.framex.app.ui.FrameXTheme
+import io.framex.app.ui.LanguagePreferences
 import io.framex.app.ui.LocalFrameXColors
 import io.framex.app.ui.RecorderScreen
 import io.framex.app.ui.ThemePreferences
+import io.framex.app.ui.readSavedAppLanguage
+import io.framex.app.ui.wrapWithAppLanguage
 
 class MainActivity : ComponentActivity() {
     private lateinit var themePreferences: ThemePreferences
+    private lateinit var languagePreferences: LanguagePreferences
+
+    override fun attachBaseContext(newBase: Context) {
+        val language = newBase.readSavedAppLanguage()
+        super.attachBaseContext(newBase.wrapWithAppLanguage(language))
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -35,10 +45,12 @@ class MainActivity : ComponentActivity() {
         window.isNavigationBarContrastEnforced = false
         val prefs = getSharedPreferences(ThemePreferences.PREFS_NAME, Context.MODE_PRIVATE)
         themePreferences = ThemePreferences(prefs)
+        languagePreferences = LanguagePreferences(prefs)
         RecorderRepository.attachPreferences(SettingsPreferences(prefs))
         setContent {
             val context = this@MainActivity
             var themeMode by remember { mutableStateOf(themePreferences.load()) }
+            var appLanguage by remember { mutableStateOf(languagePreferences.load()) }
             FrameXTheme(themeMode = themeMode) {
                 val colors = LocalFrameXColors.current
                 val view = LocalView.current
@@ -162,6 +174,14 @@ class MainActivity : ComponentActivity() {
                     onStart = onStart,
                     onStop = onStop,
                     onSaveReplay = onSaveReplay,
+                    appLanguage = appLanguage,
+                    onSelectLanguage = { selected: AppLanguage ->
+                        if (selected != appLanguage) {
+                            languagePreferences.save(selected)
+                            appLanguage = selected
+                            recreate()
+                        }
+                    },
                 )
             }
         }

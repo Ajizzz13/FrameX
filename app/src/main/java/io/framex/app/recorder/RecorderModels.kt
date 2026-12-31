@@ -97,9 +97,9 @@ data class RecordingSettings(
     val manualBitrateKbps: Int = ResolutionOption.P1080.defaultBitrateKbps,
     val audioMic: Boolean = true,
     val audioInternal: Boolean = true,
-    val replayEnabled: Boolean = true,
+    val replayEnabled: Boolean = false,
     val replaySeconds: Int = 30,
-    val thermalProtection: Boolean = true,
+    val thermalProtection: Boolean = false,
 ) {
     val audioEnabled: Boolean get() = audioMic || audioInternal
     val isBitrateAutoEffective: Boolean

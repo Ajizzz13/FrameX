@@ -83,7 +83,7 @@ pub struct ReplaySection {
 impl Default for ReplaySection {
     fn default() -> Self {
         Self {
-            enabled: true,
+            enabled: false,
             seconds: 30,
         }
     }
@@ -277,7 +277,7 @@ mod tests {
         assert!(cfg.audio_enabled);
         assert!(cfg.audio_mic);
         assert!(cfg.audio_internal);
-        assert!(cfg.replay_enabled);
+        assert!(!cfg.replay_enabled);
         assert_eq!(cfg.replay_seconds, 30);
         assert!(cfg.output_file.ends_with(".mp4"));
     }
