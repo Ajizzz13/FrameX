@@ -15,7 +15,7 @@ class RecorderRepositoryTest {
 
         RecorderRepository.updateSettings { it.copy(audioInternal = false) }
         assertFalse(RecorderRepository.state.value.settings.audioInternal)
-        RecorderRepository.loadSettings(RecordingSettings())
+        RecorderRepository.loadSettings(RecordingSettings(replayEnabled = true))
 
         RecorderRepository.beginStart()
         assertFalse(RecorderRepository.state.value.canEditSettings)
