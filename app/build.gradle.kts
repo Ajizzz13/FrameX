@@ -99,6 +99,13 @@ android {
     testOptions {
         unitTests.isReturnDefaultValues = true
         unitTests.isIncludeAndroidResources = true
+        unitTests.all { test ->
+            test.systemProperty(
+                "robolectric.dependency.repo.url",
+                "https://maven-central.storage-download.googleapis.com/maven2",
+            )
+            test.systemProperty("robolectric.dependency.repo.id", "gcs-maven-central")
+        }
     }
 }
 
