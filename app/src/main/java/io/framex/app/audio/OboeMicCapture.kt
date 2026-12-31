@@ -18,14 +18,23 @@ object OboeMicCapture {
         System.loadLibrary("framex_audio")
     }
 
-    private external fun nativeStart(sampleRate: Int, channels: Int, sink: MicSink): Boolean
+    private external fun nativeStart(
+        sampleRate: Int,
+        channels: Int,
+        sink: MicSink,
+        sessionHandle: Long,
+    ): Boolean
 
     private external fun nativeStop()
 
     private external fun nativeIsRunning(): Boolean
 
-    fun start(sink: MicSink, sampleRate: Int = 48_000, channels: Int = 2): Boolean =
-        nativeStart(sampleRate, channels, sink)
+    fun start(
+        sink: MicSink,
+        sampleRate: Int = 48_000,
+        channels: Int = 2,
+        sessionHandle: Long = 0L,
+    ): Boolean = nativeStart(sampleRate, channels, sink, sessionHandle)
 
     fun stop() {
         try {

@@ -74,6 +74,15 @@ object FrameXNative {
         flags: Int,
     ): Boolean
 
+    external fun nativeSubmitVideoDirectAt(
+        handle: Long,
+        buffer: ByteBuffer,
+        offset: Int,
+        length: Int,
+        ptsUs: Long,
+        flags: Int,
+    ): Boolean
+
     external fun nativeSubmitAudioSample(
         handle: Long,
         data: ByteArray,
@@ -84,6 +93,15 @@ object FrameXNative {
     external fun nativeSubmitAudioDirect(
         handle: Long,
         buffer: ByteBuffer,
+        length: Int,
+        ptsUs: Long,
+        sampleCount: Int,
+    ): Boolean
+
+    external fun nativeSubmitAudioDirectAt(
+        handle: Long,
+        buffer: ByteBuffer,
+        offset: Int,
         length: Int,
         ptsUs: Long,
         sampleCount: Int,

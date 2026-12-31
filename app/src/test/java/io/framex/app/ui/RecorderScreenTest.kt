@@ -21,7 +21,6 @@ import io.framex.app.R
 import io.framex.app.recorder.BitrateModeOption
 import io.framex.app.recorder.CodecOption
 import io.framex.app.recorder.DEFAULT_CBR_BITRATE_KBPS
-import io.framex.app.recorder.EncoderProfileOption
 import io.framex.app.recorder.FpsOption
 import io.framex.app.recorder.OrientationOption
 import io.framex.app.recorder.RecorderPhase
@@ -125,22 +124,6 @@ class RecorderScreenTest {
 
         clickText("HEVC")
         assertEquals(CodecOption.HEVC, RecorderRepository.state.value.settings.codec)
-
-        assertEquals(EncoderProfileOption.GAME, RecorderRepository.state.value.settings.encoderProfile)
-        clickText(context.getString(R.string.encoder_profile_balanced))
-        assertEquals(
-            EncoderProfileOption.BALANCED,
-            RecorderRepository.state.value.settings.encoderProfile,
-        )
-        compose.onNodeWithText(context.getString(R.string.encoder_profile_balanced_hint))
-            .performScrollTo()
-            .assertIsDisplayed()
-
-        clickText(context.getString(R.string.encoder_profile_game))
-        assertEquals(EncoderProfileOption.GAME, RecorderRepository.state.value.settings.encoderProfile)
-        compose.onNodeWithText(context.getString(R.string.encoder_profile_game_hint))
-            .performScrollTo()
-            .assertIsDisplayed()
 
         clickText("CBR")
         assertEquals(BitrateModeOption.CBR, RecorderRepository.state.value.settings.bitrateMode)

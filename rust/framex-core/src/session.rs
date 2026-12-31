@@ -11,8 +11,9 @@ use std::collections::VecDeque;
 use std::fs::{self, File};
 use std::io::BufWriter;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Sender};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -256,7 +257,8 @@ pub struct Session {
     started_at_ms: Option<u64>,
     stopped_uptime_ms: u64,
     pacing: FramePacing,
-    mixer: AudioMixer,
+    mixer: Arc<Mutex<AudioMixer>>,
+    recording: Arc<AtomicBool>,
     controller: AdaptiveController,
     config_video: Option<VideoConfig>,
     config_audio: Option<AudioConfig>,
@@ -305,7 +307,11 @@ impl Session {
             }
         }
         let pacing = FramePacing::new(config.fps_mode);
-        let mixer = AudioMixer::new(config.audio_mic, config.audio_internal);
+        let mixer = Arc::new(Mutex::new(AudioMixer::new(
+            config.audio_mic,
+            config.audio_internal,
+        )));
+        let recording = Arc::new(AtomicBool::new(false));
         let controller = AdaptiveController::new(ControllerConfig::for_target(config.bitrate_kbps));
         let output_file = config.output_file.clone();
         Ok(Self {
@@ -316,6 +322,7 @@ impl Session {
             stopped_uptime_ms: 0,
             pacing,
             mixer,
+            recording,
             controller,
             config_video: None,
             config_audio: None,
@@ -352,6 +359,20 @@ impl Session {
         self.last_error = message;
     }
 
+    pub fn mixer_handle(&self) -> Arc<Mutex<AudioMixer>> {
+        Arc::clone(&self.mixer)
+    }
+
+    pub fn recording_flag(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.recording)
+    }
+
+    fn lock_mixer(&self) -> MutexGuard<'_, AudioMixer> {
+        self.mixer
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
     fn fail(&mut self, message: String) {
         if self.last_error.is_empty() {
             self.last_error = message;
@@ -359,6 +380,7 @@ impl Session {
         self.fatal = true;
         if self.state == SessionState::Recording {
             self.state = SessionState::Failed;
+            self.recording.store(false, Ordering::Release);
         }
     }
 
@@ -393,6 +415,7 @@ impl Session {
         self.started_at_ms = Some(now_ms);
         self.stopped_uptime_ms = 0;
         self.state = SessionState::Recording;
+        self.recording.store(true, Ordering::Release);
         Ok(())
     }
 
@@ -564,20 +587,20 @@ impl Session {
             Some(existing) => existing,
             None => {
                 self.video_pts_offset_us = Some(pts_us);
-                self.mixer.set_origin_pts_us(pts_us);
+                self.lock_mixer().set_origin_pts_us(pts_us);
                 pts_us
             }
         };
         let normalized_pts = (pts_us - offset).max(0);
 
-        if let Some(ring) = self.ring.as_mut() {
-            ring.push_raw(TrackKind::Video, normalized_pts, 0, is_keyframe, data_ref);
-        }
-
         let owned_data = match owned {
             Some(vec) => vec,
             None => self.sample_pool.take_copy(slice),
         };
+
+        if let Some(ring) = self.ring.as_mut() {
+            ring.push_raw(TrackKind::Video, normalized_pts, 0, is_keyframe, &owned_data);
+        }
 
         if let Some(prev) = self.prev_video.take() {
             let delta = normalized_pts - prev.pts_us;
@@ -638,13 +661,13 @@ impl Session {
         } else {
             sample_count
         };
-        if let Some(ring) = self.ring.as_mut() {
-            ring.push_raw(TrackKind::Audio, pts, count, true, data_ref);
-        }
         let owned_data = match owned {
             Some(vec) => vec,
             None => self.sample_pool.take_copy(slice),
         };
+        if let Some(ring) = self.ring.as_mut() {
+            ring.push_raw(TrackKind::Audio, pts, count, true, &owned_data);
+        }
         let sample = MuxSample::Audio {
             pts_us: pts,
             sample_count: count,
@@ -661,15 +684,15 @@ impl Session {
             return;
         }
         let monotonic_pts = if pts_us > 0 { Some(pts_us) } else { None };
-        self.mixer.push_with_pts(is_mic, data, monotonic_pts);
+        self.lock_mixer().push_with_pts(is_mic, data, monotonic_pts);
     }
 
     pub fn drain_audio(&mut self, max_samples: usize) -> Vec<i16> {
-        self.mixer.drain_mixed(max_samples)
+        self.lock_mixer().drain_mixed(max_samples)
     }
 
     pub fn drain_audio_into(&mut self, max_samples: usize, out: &mut Vec<i16>) {
-        self.mixer.drain_mixed_into(max_samples, out);
+        self.lock_mixer().drain_mixed_into(max_samples, out);
     }
 
     /// Drops audio from this recording when the AAC encoder or all capture
@@ -700,8 +723,10 @@ impl Session {
         }
         if self.state == SessionState::Prepared {
             self.state = SessionState::Stopped;
+            self.recording.store(false, Ordering::Release);
             return Ok(());
         }
+        self.recording.store(false, Ordering::Release);
 
         if let Some(prev) = self.prev_video.take() {
             let sample = MuxSample::Video {

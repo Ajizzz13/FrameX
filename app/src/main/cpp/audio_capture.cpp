@@ -1,6 +1,7 @@
 #include "audio_capture.h"
 
 #include <android/log.h>
+#include <dlfcn.h>
 #include <time.h>
 
 #include <algorithm>
@@ -83,7 +84,8 @@ bool MicCapture::openStreamLocked(int sampleRate, int channels) {
     return true;
 }
 
-bool MicCapture::start(JNIEnv* env, int sampleRate, int channels, jobject sink) {
+bool MicCapture::start(JNIEnv* env, int sampleRate, int channels, jobject sink,
+                       int64_t sessionHandle) {
     if (running_.load()) {
         return true;
     }
@@ -94,6 +96,17 @@ bool MicCapture::start(JNIEnv* env, int sampleRate, int channels, jobject sink) 
     std::unique_lock<std::mutex> lock(mutex_);
     if (vm_ == nullptr && env->GetJavaVM(&vm_) != JNI_OK) {
         return false;
+    }
+
+    sessionHandle_ = sessionHandle;
+    if (sessionHandle_ != 0 && directRustPush_ == nullptr) {
+        if (coreLib_ == nullptr) {
+            coreLib_ = dlopen("libframex_core.so", RTLD_NOLOAD);
+        }
+        if (coreLib_ != nullptr) {
+            directRustPush_ = reinterpret_cast<PushAudioPcmFn>(
+                dlsym(coreLib_, "framex_core_push_audio_pcm"));
+        }
     }
 
     jclass sinkClass = env->GetObjectClass(sink);
@@ -124,8 +137,10 @@ bool MicCapture::start(JNIEnv* env, int sampleRate, int channels, jobject sink) 
         directBuffer_ = nullptr;
         directBufferBytes_ = 0;
     }
-    if (onPcmDirect_ != nullptr) {
+    if (onPcmDirect_ != nullptr || directRustPush_ != nullptr) {
         directScratch_.resize(static_cast<size_t>(kDirectScratchFrames) * 2);
+    }
+    if (onPcmDirect_ != nullptr) {
         const int32_t capacityBytes =
             static_cast<int32_t>(directScratch_.size() * sizeof(int16_t));
         jobject localDirect = env->NewDirectByteBuffer(directScratch_.data(), capacityBytes);
@@ -149,6 +164,7 @@ bool MicCapture::start(JNIEnv* env, int sampleRate, int channels, jobject sink) 
         }
         env->DeleteGlobalRef(sink_);
         sink_ = nullptr;
+        sessionHandle_ = 0;
         return false;
     }
 
@@ -175,6 +191,7 @@ bool MicCapture::start(JNIEnv* env, int sampleRate, int channels, jobject sink) 
             env->DeleteGlobalRef(sink_);
             sink_ = nullptr;
         }
+        sessionHandle_ = 0;
         return false;
     }
     return true;
@@ -199,10 +216,54 @@ void MicCapture::stop(JNIEnv* env) {
             sink_ = nullptr;
         }
     }
+    sessionHandle_ = 0;
 }
 
 void MicCapture::emitPcm(void* audioData, int32_t numFrames) {
-    if (!vm_ || !sink_ || sampleRate_ <= 0) {
+    if (sampleRate_ <= 0) {
+        return;
+    }
+
+    // Timestamp the start of this captured burst against CLOCK_MONOTONIC so it
+    // shares the exact clock domain as MediaCodec Surface video frames.
+    const int64_t frameDurationUs =
+        static_cast<int64_t>(numFrames) * 1000000LL / sampleRate_;
+    const int64_t ptsUs = std::max<int64_t>(1LL, monotonicUs() - frameDurationUs);
+    const int32_t stereoBytes = numFrames * 2 * static_cast<int32_t>(sizeof(int16_t));
+    const auto* samples = static_cast<const int16_t*>(audioData);
+
+    // Direct C++ -> Rust fast path: skips JVM thread attach, Kotlin trampoline,
+    // and second JNI crossing on the realtime Oboe capture thread.
+    if (directRustPush_ != nullptr && sessionHandle_ != 0) {
+        const uint8_t* rustSrc = nullptr;
+        const int32_t scratchBytes =
+            static_cast<int32_t>(directScratch_.size() * sizeof(int16_t));
+        if (channels_ == 2) {
+            rustSrc = reinterpret_cast<const uint8_t*>(samples);
+        } else if (channels_ == 1 && stereoBytes <= scratchBytes) {
+            int16_t* dst = directScratch_.data();
+            for (int32_t i = 0; i < numFrames; ++i) {
+                const int16_t sample = samples[i];
+                dst[static_cast<size_t>(i) * 2] = sample;
+                dst[static_cast<size_t>(i) * 2 + 1] = sample;
+            }
+            rustSrc = reinterpret_cast<const uint8_t*>(dst);
+        } else if (channels_ > 2 && stereoBytes <= scratchBytes) {
+            int16_t* dst = directScratch_.data();
+            for (int32_t i = 0; i < numFrames; ++i) {
+                dst[static_cast<size_t>(i) * 2] = samples[static_cast<size_t>(i) * channels_];
+                dst[static_cast<size_t>(i) * 2 + 1] =
+                    samples[static_cast<size_t>(i) * channels_ + 1];
+            }
+            rustSrc = reinterpret_cast<const uint8_t*>(dst);
+        }
+        if (rustSrc != nullptr) {
+            directRustPush_(sessionHandle_, rustSrc, stereoBytes, ptsUs, 1u);
+            return;
+        }
+    }
+
+    if (!vm_ || !sink_) {
         return;
     }
     JNIEnv* env = nullptr;
@@ -214,14 +275,6 @@ void MicCapture::emitPcm(void* audioData, int32_t numFrames) {
     } else if (status != JNI_OK || env == nullptr) {
         return;
     }
-
-    // Timestamp the start of this captured burst against CLOCK_MONOTONIC so it
-    // shares the exact clock domain as MediaCodec Surface video frames.
-    const int64_t frameDurationUs =
-        static_cast<int64_t>(numFrames) * 1000000LL / sampleRate_;
-    const int64_t ptsUs = std::max<int64_t>(1LL, monotonicUs() - frameDurationUs);
-    const int32_t stereoBytes = numFrames * 2 * static_cast<int32_t>(sizeof(int16_t));
-    const auto* samples = static_cast<const int16_t*>(audioData);
 
     // Zero-allocation fast path using the preallocated DirectByteBuffer.
     if (directBuffer_ != nullptr && onPcmDirect_ != nullptr && stereoBytes <= directBufferBytes_) {
@@ -335,8 +388,9 @@ void MicCapture::onErrorAfterClose(oboe::AudioStream* /*stream*/, oboe::Result e
 extern "C" JNIEXPORT jboolean JNICALL
 Java_io_framex_app_audio_OboeMicCapture_nativeStart(JNIEnv* env, jobject /*thiz*/,
                                                        jint sampleRate, jint channels,
-                                                       jobject sink) {
-    if (!captureInstance().start(env, sampleRate, channels, sink)) {
+                                                       jobject sink, jlong sessionHandle) {
+    if (!captureInstance().start(env, sampleRate, channels, sink,
+                                 static_cast<int64_t>(sessionHandle))) {
         return JNI_FALSE;
     }
     return JNI_TRUE;

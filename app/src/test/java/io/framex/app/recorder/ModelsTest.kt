@@ -236,15 +236,4 @@ class ModelsTest {
         assertTrue(vbrAuto.isBitrateAutoEffective)
         assertEquals(0, JSONObject(vbrAuto.toConfigJson("/tmp", "/tmp/b.mp4")).getInt("bitrate_kbps"))
     }
-
-    @Test
-    fun encoderProfileDefaultsToGameAndMapsKeys() {
-        val defaults = RecordingSettings()
-        assertEquals(EncoderProfileOption.GAME, defaults.encoderProfile)
-        assertTrue(defaults.encoderProfile.isGame)
-        assertEquals(EncoderProfileOption.BALANCED, EncoderProfileOption.fromKey("balanced"))
-        assertFalse(EncoderProfileOption.BALANCED.isGame)
-        assertEquals(EncoderProfileOption.GAME, EncoderProfileOption.fromKey("game"))
-        assertEquals(EncoderProfileOption.GAME, EncoderProfileOption.fromKey("unknown"))
-    }
 }

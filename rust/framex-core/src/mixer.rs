@@ -5,8 +5,6 @@
 //! are aligned to the video `CLOCK_MONOTONIC` origin and smoothed against
 //! crystal/HAL clock drift so audio never starts early or drifts out of sync.
 
-use std::collections::VecDeque;
-
 const SAMPLE_RATE: i64 = 48_000;
 const CHANNELS: usize = 2;
 /// Cap per-source backlog at two seconds of 48 kHz stereo audio.
@@ -31,9 +29,128 @@ fn us_to_frames(us: i64) -> usize {
     }
 }
 
+/// Contiguous stereo PCM queue with amortized O(1) consumption and bulk copies.
+struct PcmQueue {
+    buf: Vec<i16>,
+    head: usize,
+}
+
+impl PcmQueue {
+    fn with_capacity(capacity: usize) -> Self {
+        Self {
+            buf: Vec::with_capacity(capacity),
+            head: 0,
+        }
+    }
+
+    fn len(&self) -> usize {
+        self.buf.len() - self.head
+    }
+
+    fn is_empty(&self) -> bool {
+        self.head >= self.buf.len()
+    }
+
+    fn as_slice(&self) -> &[i16] {
+        &self.buf[self.head..]
+    }
+
+    fn maybe_compact(&mut self) {
+        if self.head >= self.buf.len() {
+            self.buf.clear();
+            self.head = 0;
+        } else if self.head >= 8_192 && self.head * 2 >= self.buf.len() {
+            self.buf.drain(..self.head);
+            self.head = 0;
+        }
+    }
+
+    fn consume(&mut self, count: usize) {
+        let take = count.min(self.len());
+        if take == 0 {
+            return;
+        }
+        self.head += take;
+        self.maybe_compact();
+    }
+
+    fn push_zeros_back(&mut self, count: usize) {
+        if count == 0 {
+            return;
+        }
+        if self.is_empty() {
+            self.buf.clear();
+            self.head = 0;
+        }
+        self.buf.resize(self.buf.len() + count, 0);
+    }
+
+    fn push_zeros_front(&mut self, count: usize) {
+        if count == 0 {
+            return;
+        }
+        if self.head >= count {
+            self.head -= count;
+            self.buf[self.head..self.head + count].fill(0);
+            return;
+        }
+        if self.is_empty() {
+            self.buf.clear();
+            self.head = 0;
+            self.buf.resize(count, 0);
+            return;
+        }
+        let live = self.len();
+        if self.head > 0 {
+            self.buf.copy_within(self.head..self.head + live, 0);
+            self.head = 0;
+        }
+        self.buf.resize(live + count, 0);
+        self.buf.copy_within(0..live, count);
+        self.buf[..count].fill(0);
+    }
+
+    fn push_le_bytes(&mut self, data: &[u8]) {
+        let sample_count = data.len() / 2;
+        if sample_count == 0 {
+            return;
+        }
+        if self.is_empty() {
+            self.buf.clear();
+            self.head = 0;
+        }
+        self.buf.reserve(sample_count);
+        #[cfg(target_endian = "little")]
+        {
+            let start = self.buf.len();
+            let byte_len = sample_count * 2;
+            // SAFETY: `reserve(sample_count)` guarantees capacity for `sample_count`
+            // i16 samples, `data` contains at least `byte_len` readable bytes, all
+            // bit patterns are valid for `i16`, and byte copy has no alignment req.
+            unsafe {
+                std::ptr::copy_nonoverlapping(
+                    data.as_ptr(),
+                    self.buf.as_mut_ptr().add(start) as *mut u8,
+                    byte_len,
+                );
+                self.buf.set_len(start + sample_count);
+            }
+        }
+        #[cfg(not(target_endian = "little"))]
+        {
+            self.buf.extend(
+                data.as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|chunk| i16::from_le_bytes(*chunk)),
+            );
+        }
+    }
+}
+
 struct SourceTrack {
     enabled: bool,
-    queue: VecDeque<i16>,
+    queue: PcmQueue,
     head_pts_us: Option<i64>,
     next_expected_pts_us: Option<i64>,
     drift_ewma_us: i64,
@@ -43,7 +160,7 @@ impl SourceTrack {
     fn new(enabled: bool) -> Self {
         Self {
             enabled,
-            queue: VecDeque::with_capacity(16_384),
+            queue: PcmQueue::with_capacity(16_384),
             head_pts_us: None,
             next_expected_pts_us: None,
             drift_ewma_us: 0,
@@ -57,7 +174,7 @@ impl SourceTrack {
                 overflow += 1;
             }
             let overflow = overflow.min(self.queue.len());
-            self.queue.drain(..overflow);
+            self.queue.consume(overflow);
             if let Some(head) = self.head_pts_us.as_mut() {
                 *head += frames_to_us(overflow / CHANNELS);
             }
@@ -76,7 +193,7 @@ impl SourceTrack {
             let drop_samples = (drop_frames * CHANNELS).min(self.queue.len());
             let drop_even = drop_samples - (drop_samples % CHANNELS);
             if drop_even > 0 {
-                self.queue.drain(..drop_even);
+                self.queue.consume(drop_even);
                 let dropped_us = frames_to_us(drop_even / CHANNELS);
                 self.head_pts_us = Some(head + dropped_us);
                 if self.queue.is_empty() {
@@ -90,9 +207,7 @@ impl SourceTrack {
             }
         } else if head > origin_pts_us {
             let pad_frames = us_to_frames(head - origin_pts_us).min(MAX_GAP_PAD_FRAMES);
-            for _ in 0..(pad_frames * CHANNELS) {
-                self.queue.push_front(0);
-            }
+            self.queue.push_zeros_front(pad_frames * CHANNELS);
             self.head_pts_us = Some(origin_pts_us);
         }
     }
@@ -103,9 +218,7 @@ impl SourceTrack {
         }
         let Some(ts) = pts_us else {
             // Un-timestamped path (unit tests / legacy callers).
-            for chunk in data.as_chunks::<2>().0 {
-                self.queue.push_back(i16::from_le_bytes(*chunk));
-            }
+            self.queue.push_le_bytes(data);
             self.trim_to_cap();
             return;
         };
@@ -128,9 +241,7 @@ impl SourceTrack {
                     effective_ts += frames_to_us(skip);
                 } else if effective_ts > cursor {
                     let pad_frames = us_to_frames(effective_ts - cursor).min(MAX_GAP_PAD_FRAMES);
-                    for _ in 0..(pad_frames * CHANNELS) {
-                        self.queue.push_back(0);
-                    }
+                    self.queue.push_zeros_back(pad_frames * CHANNELS);
                     effective_ts = cursor;
                 }
             }
@@ -154,9 +265,7 @@ impl SourceTrack {
 
             if self.drift_ewma_us > DRIFT_DEADBAND_US {
                 let pad_frames = us_to_frames(self.drift_ewma_us).min(MAX_GAP_PAD_FRAMES);
-                for _ in 0..(pad_frames * CHANNELS) {
-                    self.queue.push_back(0);
-                }
+                self.queue.push_zeros_back(pad_frames * CHANNELS);
                 if self.head_pts_us.is_none() {
                     self.head_pts_us = Some(exp);
                 }
@@ -175,9 +284,7 @@ impl SourceTrack {
         if remaining_frames > 0 {
             let byte_offset = start_frame * CHANNELS * 2;
             let sample_bytes = &data[byte_offset..byte_offset + remaining_frames * CHANNELS * 2];
-            for chunk in sample_bytes.as_chunks::<2>().0 {
-                self.queue.push_back(i16::from_le_bytes(*chunk));
-            }
+            self.queue.push_le_bytes(sample_bytes);
             if let Some(exp) = self.next_expected_pts_us.as_mut() {
                 *exp += frames_to_us(remaining_frames);
             }
@@ -304,7 +411,8 @@ impl AudioMixer {
 
         if self.mic.enabled && !self.internal.enabled {
             let count = mic_len.min(limit);
-            out.extend(self.mic.queue.drain(..count));
+            out.extend_from_slice(&self.mic.queue.as_slice()[..count]);
+            self.mic.queue.consume(count);
             self.mic.consume_advance(count);
             self.advance_mixed_cursor(count);
             return;
@@ -312,7 +420,8 @@ impl AudioMixer {
 
         if !self.mic.enabled && self.internal.enabled {
             let count = internal_len.min(limit);
-            out.extend(self.internal.queue.drain(..count));
+            out.extend_from_slice(&self.internal.queue.as_slice()[..count]);
+            self.internal.queue.consume(count);
             self.internal.consume_advance(count);
             self.advance_mixed_cursor(count);
             return;
@@ -321,12 +430,17 @@ impl AudioMixer {
         if mic_len > 0 && internal_len > 0 {
             let raw = mic_len.min(internal_len).min(limit);
             let count = raw - (raw % CHANNELS);
+            let mic_slice = &self.mic.queue.as_slice()[..count];
+            let int_slice = &self.internal.queue.as_slice()[..count];
             out.reserve(count);
-            for _ in 0..count {
-                let mixed = self.mic.queue.pop_front().unwrap_or(0) as i32
-                    + self.internal.queue.pop_front().unwrap_or(0) as i32;
-                out.push(mixed.clamp(i16::MIN as i32, i16::MAX as i32) as i16);
-            }
+            out.extend(
+                mic_slice
+                    .iter()
+                    .zip(int_slice.iter())
+                    .map(|(&m, &i)| m.saturating_add(i)),
+            );
+            self.mic.queue.consume(count);
+            self.internal.queue.consume(count);
             self.mic.consume_advance(count);
             self.internal.consume_advance(count);
             self.advance_mixed_cursor(count);
@@ -339,7 +453,8 @@ impl AudioMixer {
             }
             let count = mic_len.min(limit);
             let count = count - (count % CHANNELS);
-            out.extend(self.mic.queue.drain(..count));
+            out.extend_from_slice(&self.mic.queue.as_slice()[..count]);
+            self.mic.queue.consume(count);
             self.mic.consume_advance(count);
             self.advance_mixed_cursor(count);
             return;
@@ -350,7 +465,8 @@ impl AudioMixer {
         }
         let count = internal_len.min(limit);
         let count = count - (count % CHANNELS);
-        out.extend(self.internal.queue.drain(..count));
+        out.extend_from_slice(&self.internal.queue.as_slice()[..count]);
+        self.internal.queue.consume(count);
         self.internal.consume_advance(count);
         self.advance_mixed_cursor(count);
     }

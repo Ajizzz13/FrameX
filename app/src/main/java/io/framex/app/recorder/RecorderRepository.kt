@@ -18,7 +18,15 @@ object RecorderRepository {
     val state: StateFlow<RecorderUiState> = _state.asStateFlow()
 
     @Volatile
+    var isUiVisible: Boolean = true
+        private set
+
+    @Volatile
     private var settingsPreferences: SettingsPreferences? = null
+
+    fun setUiVisible(visible: Boolean) {
+        isUiVisible = visible
+    }
 
     fun attachPreferences(preferences: SettingsPreferences) {
         settingsPreferences = preferences

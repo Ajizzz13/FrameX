@@ -37,11 +37,6 @@
     <string name="orientation_landscape">Lanskap</string>
     <string name="fps_label">Laju frame</string>
     <string name="codec_label">Codec</string>
-    <string name="encoder_profile_label">Profil encoder</string>
-    <string name="encoder_profile_game">Game</string>
-    <string name="encoder_profile_balanced">Seimbang / UI</string>
-    <string name="encoder_profile_game_hint">Prioritas realtime dan operating rate penuh agar game tetap responsif.</string>
-    <string name="encoder_profile_balanced_hint">Melonggarkan prioritas encoder dan operating rate untuk mengurangi delay scroll di aplikasi standar dan UI sistem.</string>
     <string name="bitrate_mode_label">Mode bitrate</string>
     <string name="audio_title">Audio</string>
     <string name="mic_title">Mikrofon</string>

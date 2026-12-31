@@ -14,12 +14,13 @@ import java.nio.ByteBuffer
  */
 class AacEncoder(
     private val onConfig: (ByteArray) -> Unit,
-    private val onFrame: (buffer: ByteBuffer, length: Int, ptsUs: Long, sampleCount: Int) -> Unit,
+    private val onFrame: (buffer: ByteBuffer, offset: Int, length: Int, ptsUs: Long, sampleCount: Int) -> Unit,
 ) {
     private val lock = Any()
     private var codec: MediaCodec? = null
     private var pending = ByteArray(FRAME_BYTES * 4)
-    private var pendingSize = 0
+    private var pendingHead = 0
+    private var pendingTail = 0
     private var outputDirect = ByteBuffer.allocateDirect(MAX_OUTPUT_BUFFER_BYTES)
     private val outputInfo = MediaCodec.BufferInfo()
     private var framesFed = 0L
@@ -40,7 +41,8 @@ class AacEncoder(
             format.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, MAX_INPUT_SIZE)
             created.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
             created.start()
-            pendingSize = 0
+            pendingHead = 0
+            pendingTail = 0
             framesFed = 0L
             configEmitted = false
             started = true
@@ -90,34 +92,52 @@ class AacEncoder(
         releaseLocked()
     }
 
-    private fun ensurePendingCapacity(needed: Int) {
-        if (needed > pending.size) {
-            var newSize = pending.size
-            while (newSize < needed) newSize *= 2
-            pending = pending.copyOf(newSize)
+    private fun ensurePendingCapacity(extraBytes: Int) {
+        if (pendingHead == pendingTail) {
+            pendingHead = 0
+            pendingTail = 0
         }
+        val freeTail = pending.size - pendingTail
+        if (extraBytes <= freeTail) return
+        val live = pendingTail - pendingHead
+        val needed = live + extraBytes
+        if (needed <= pending.size) {
+            if (live > 0) {
+                System.arraycopy(pending, pendingHead, pending, 0, live)
+            }
+            pendingHead = 0
+            pendingTail = live
+            return
+        }
+        var newSize = pending.size
+        while (newSize < needed) newSize *= 2
+        val grown = ByteArray(newSize)
+        if (live > 0) {
+            System.arraycopy(pending, pendingHead, grown, 0, live)
+        }
+        pending = grown
+        pendingHead = 0
+        pendingTail = live
     }
 
     private fun appendDirectLocked(buffer: ByteBuffer, length: Int) {
-        val needed = pendingSize + length
-        ensurePendingCapacity(needed)
+        ensurePendingCapacity(length)
         val duplicate = buffer.duplicate()
         duplicate.position(0)
         duplicate.limit(length)
-        duplicate.get(pending, pendingSize, length)
-        pendingSize = needed
+        duplicate.get(pending, pendingTail, length)
+        pendingTail += length
     }
 
     private fun appendLocked(data: ByteArray) {
-        val needed = pendingSize + data.size
-        ensurePendingCapacity(needed)
-        System.arraycopy(data, 0, pending, pendingSize, data.size)
-        pendingSize = needed
+        ensurePendingCapacity(data.size)
+        System.arraycopy(data, 0, pending, pendingTail, data.size)
+        pendingTail += data.size
     }
 
     private fun feedInputLocked() {
         val encoder = codec ?: return
-        while (pendingSize >= FRAME_BYTES) {
+        while (pendingTail - pendingHead >= FRAME_BYTES) {
             val inputIndex = encoder.dequeueInputBuffer(0L)
             if (inputIndex < 0) return
             val input = encoder.getInputBuffer(inputIndex) ?: return
@@ -126,15 +146,15 @@ class AacEncoder(
                 return
             }
             input.clear()
-            input.put(pending, 0, FRAME_BYTES)
+            input.put(pending, pendingHead, FRAME_BYTES)
             val ptsUs = framesFed * FRAME_SAMPLES * 1_000_000L / SAMPLE_RATE
             encoder.queueInputBuffer(inputIndex, 0, FRAME_BYTES, ptsUs, 0)
             framesFed += 1L
-            val remaining = pendingSize - FRAME_BYTES
-            if (remaining > 0) {
-                System.arraycopy(pending, FRAME_BYTES, pending, 0, remaining)
+            pendingHead += FRAME_BYTES
+            if (pendingHead == pendingTail) {
+                pendingHead = 0
+                pendingTail = 0
             }
-            pendingSize = remaining
         }
     }
 
@@ -162,6 +182,8 @@ class AacEncoder(
                             configEmitted = true
                             onConfig(configBytes)
                         }
+                    } else if (buffer.isDirect) {
+                        onFrame(buffer, info.offset, size, info.presentationTimeUs, FRAME_SAMPLES)
                     } else {
                         if (size > outputDirect.capacity()) {
                             outputDirect = ByteBuffer.allocateDirect(size)
@@ -169,7 +191,7 @@ class AacEncoder(
                         outputDirect.clear()
                         outputDirect.put(buffer)
                         outputDirect.flip()
-                        onFrame(outputDirect, size, info.presentationTimeUs, FRAME_SAMPLES)
+                        onFrame(outputDirect, 0, size, info.presentationTimeUs, FRAME_SAMPLES)
                     }
                 }
             } finally {
@@ -194,7 +216,8 @@ class AacEncoder(
         val encoder = codec
         codec = null
         started = false
-        pendingSize = 0
+        pendingHead = 0
+        pendingTail = 0
         if (encoder != null) {
             runCatching { encoder.stop() }
             runCatching { encoder.release() }

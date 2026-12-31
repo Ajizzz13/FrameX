@@ -54,18 +54,6 @@ enum class CodecOption(val key: String, val label: String) {
     }
 }
 
-enum class EncoderProfileOption(val key: String, val label: String) {
-    GAME("game", "Game"),
-    BALANCED("balanced", "Balanced");
-
-    val isGame: Boolean get() = this == GAME
-
-    companion object {
-        fun fromKey(key: String?): EncoderProfileOption =
-            entries.firstOrNull { it.key == key } ?: GAME
-    }
-}
-
 enum class BitrateModeOption(val key: String, val label: String) {
     VBR("vbr", "VBR"),
     CBR("cbr", "CBR");
@@ -104,7 +92,6 @@ data class RecordingSettings(
     val orientation: OrientationOption = OrientationOption.AUTO,
     val fps: FpsOption = FpsOption.AUTO,
     val codec: CodecOption = CodecOption.AUTO,
-    val encoderProfile: EncoderProfileOption = EncoderProfileOption.GAME,
     val bitrateMode: BitrateModeOption = BitrateModeOption.VBR,
     val bitrateAuto: Boolean = true,
     val manualBitrateKbps: Int = ResolutionOption.P1080.defaultBitrateKbps,

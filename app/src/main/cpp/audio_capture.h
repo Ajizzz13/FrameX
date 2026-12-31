@@ -18,7 +18,7 @@ public:
     MicCapture() = default;
     ~MicCapture() override;
 
-    bool start(JNIEnv* env, int sampleRate, int channels, jobject sink);
+    bool start(JNIEnv* env, int sampleRate, int channels, jobject sink, int64_t sessionHandle);
     void stop(JNIEnv* env);
     bool isRunning() const { return running_.load(); }
 
@@ -27,6 +27,9 @@ public:
     void onErrorAfterClose(oboe::AudioStream* stream, oboe::Result error) override;
 
 private:
+    using PushAudioPcmFn = void (*)(int64_t handle, const uint8_t* data, int32_t length,
+                                    int64_t ptsUs, uint8_t isMic);
+
     bool openStreamLocked(int sampleRate, int channels);
     void emitPcm(void* audioData, int32_t numFrames);
 
@@ -38,6 +41,9 @@ private:
     jobject directBuffer_ = nullptr;
     std::vector<int16_t> directScratch_;
     int32_t directBufferBytes_ = 0;
+    void* coreLib_ = nullptr;
+    PushAudioPcmFn directRustPush_ = nullptr;
+    int64_t sessionHandle_ = 0;
     JavaVM* vm_ = nullptr;
     std::atomic<bool> running_{false};
     int sampleRate_ = 48000;

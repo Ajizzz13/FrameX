@@ -720,12 +720,8 @@ class RecordingService : Service() {
                     setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
                     setInteger(MediaFormat.KEY_BIT_RATE, settings.bitrateKbps * 1000)
                     setInteger(MediaFormat.KEY_FRAME_RATE, frameRate)
-                    if (settings.encoderProfile.isGame) {
-                        setInteger(MediaFormat.KEY_OPERATING_RATE, frameRate)
-                        setInteger(MediaFormat.KEY_PRIORITY, 0)
-                    } else {
-                        setInteger(MediaFormat.KEY_PRIORITY, 1)
-                    }
+                    setInteger(MediaFormat.KEY_OPERATING_RATE, frameRate)
+                    setInteger(MediaFormat.KEY_PRIORITY, 0)
                     // Only cap raw input frames pre-encode when the VirtualDisplay runs faster than
                     // the chosen FPS target, avoiding jitter drops when Hz matches or is below FPS.
                     if (!settings.fps.isAuto && activeDisplayHz > settings.fps.hintFps + 1f) {
@@ -781,6 +777,7 @@ class RecordingService : Service() {
             var samplePtsUs = info.presentationTimeUs
             var sampleFlags = info.flags
             var submitHandle = 0L
+            var submittedDirect = false
             val isEos = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
             try {
                 val size = info.size
@@ -789,35 +786,51 @@ class RecordingService : Service() {
                 if (size > 0 && !isConfig && acceptVideoSamples && sessionHandle != 0L) {
                     val buffer = codec.getOutputBuffer(index)
                     if (buffer != null) {
-                        if (size > directBuffer.capacity()) {
-                            directBuffer = ByteBuffer.allocateDirect(size)
+                        if (buffer.isDirect) {
+                            FrameXNative.nativeSubmitVideoDirectAt(
+                                sessionHandle,
+                                buffer,
+                                info.offset,
+                                size,
+                                info.presentationTimeUs,
+                                info.flags,
+                            )
+                            submittedDirect = true
+                            samplePtsUs = info.presentationTimeUs
+                            submitHandle = sessionHandle
+                        } else {
+                            if (size > directBuffer.capacity()) {
+                                directBuffer = ByteBuffer.allocateDirect(size)
+                            }
+                            buffer.position(info.offset)
+                            buffer.limit(info.offset + size)
+                            directBuffer.clear()
+                            directBuffer.put(buffer)
+                            directBuffer.flip()
+                            sampleLength = size
+                            samplePtsUs = info.presentationTimeUs
+                            sampleFlags = info.flags
+                            submitHandle = sessionHandle
                         }
-                        buffer.position(info.offset)
-                        buffer.limit(info.offset + size)
-                        directBuffer.clear()
-                        directBuffer.put(buffer)
-                        directBuffer.flip()
-                        sampleLength = size
-                        samplePtsUs = info.presentationTimeUs
-                        sampleFlags = info.flags
-                        submitHandle = sessionHandle
                     }
                 }
             } catch (t: Throwable) {
                 failAsync(t.message ?: getString(R.string.error_unknown))
             } finally {
-                // Return the encoder buffer before touching JNI or the muxer.
+                // Return the encoder buffer before latency reporting or fallback JNI.
                 runCatching { codec.releaseOutputBuffer(index, false) }
             }
-            if (sampleLength > 0 && submitHandle != 0L) {
+            if (submitHandle != 0L) {
                 try {
-                    FrameXNative.nativeSubmitVideoDirect(
-                        submitHandle,
-                        directBuffer,
-                        sampleLength,
-                        samplePtsUs,
-                        sampleFlags,
-                    )
+                    if (!submittedDirect && sampleLength > 0) {
+                        FrameXNative.nativeSubmitVideoDirect(
+                            submitHandle,
+                            directBuffer,
+                            sampleLength,
+                            samplePtsUs,
+                            sampleFlags,
+                        )
+                    }
                     reportLatencyIfDue(submitHandle, samplePtsUs)
                 } catch (t: Throwable) {
                     failAsync(t.message ?: getString(R.string.error_unknown))
@@ -931,11 +944,12 @@ class RecordingService : Service() {
                     throw IllegalStateException(raw.ifBlank { "Cannot configure the audio track" })
                 }
             },
-            onFrame = { buffer, length, ptsUs, sampleCount ->
+            onFrame = { buffer, offset, length, ptsUs, sampleCount ->
                 if (audioEngineActive && length > 0) {
-                    FrameXNative.nativeSubmitAudioDirect(
+                    FrameXNative.nativeSubmitAudioDirectAt(
                         sessionHandle,
                         buffer,
+                        offset,
                         length,
                         ptsUs,
                         sampleCount,
@@ -975,7 +989,12 @@ class RecordingService : Service() {
                 }
             }
             micRunning = try {
-                OboeMicCapture.start(sink, AacEncoder.SAMPLE_RATE, AacEncoder.CHANNELS)
+                OboeMicCapture.start(
+                    sink,
+                    AacEncoder.SAMPLE_RATE,
+                    AacEncoder.CHANNELS,
+                    sessionHandle,
+                )
             } catch (_: Throwable) {
                 false
             }
@@ -1074,7 +1093,13 @@ class RecordingService : Service() {
         pollJob?.cancel()
         pollJob = scope.launch {
             while (isActive && recordingStarted && !stopStarted.get()) {
-                delay(1_000L)
+                val intervalMs = when {
+                    RecorderRepository.isUiVisible -> STATS_POLL_FOREGROUND_MS
+                    appliedBitrateMode == MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR &&
+                        !settings.thermalProtection -> STATS_POLL_BACKGROUND_CBR_MS
+                    else -> STATS_POLL_BACKGROUND_MS
+                }
+                delay(intervalMs)
                 if (!isActive || !recordingStarted || stopStarted.get()) break
                 syncStats()
             }
@@ -1577,7 +1602,6 @@ class RecordingService : Service() {
         private const val EXTRA_ORIENTATION = "extra_orientation"
         private const val EXTRA_FPS = "extra_fps"
         private const val EXTRA_CODEC = "extra_codec"
-        private const val EXTRA_ENCODER_PROFILE = "extra_encoder_profile"
         private const val EXTRA_BITRATE_MODE = "extra_bitrate_mode"
         private const val EXTRA_BITRATE_AUTO = "extra_bitrate_auto"
         private const val EXTRA_MANUAL_BITRATE_KBPS = "extra_manual_bitrate_kbps"
@@ -1591,6 +1615,9 @@ class RecordingService : Service() {
         private const val DRAIN_MAX_SAMPLES = 4_800
         private const val INITIAL_VIDEO_DIRECT_BYTES = 512 * 1024
         private const val ORIENTATION_DEBOUNCE_MS = 350L
+        private const val STATS_POLL_FOREGROUND_MS = 1_000L
+        private const val STATS_POLL_BACKGROUND_MS = 3_000L
+        private const val STATS_POLL_BACKGROUND_CBR_MS = 5_000L
         private const val THERMAL_POLL_INTERVAL_MS = 5_000L
         private const val BATTERY_TEMP_POLL_INTERVAL_MS = 10_000L
         private const val LATENCY_REPORT_INTERVAL_VBR_US = 200_000L
@@ -1611,7 +1638,6 @@ class RecordingService : Service() {
             putExtra(EXTRA_ORIENTATION, settings.orientation.key)
             putExtra(EXTRA_FPS, settings.fps.key)
             putExtra(EXTRA_CODEC, settings.codec.key)
-            putExtra(EXTRA_ENCODER_PROFILE, settings.encoderProfile.key)
             putExtra(EXTRA_BITRATE_MODE, settings.bitrateMode.key)
             putExtra(EXTRA_BITRATE_AUTO, settings.bitrateAuto)
             putExtra(EXTRA_MANUAL_BITRATE_KBPS, settings.manualBitrateKbps)
@@ -1633,9 +1659,6 @@ class RecordingService : Service() {
             orientation = OrientationOption.fromKey(intent.getStringExtra(EXTRA_ORIENTATION)),
             fps = FpsOption.fromKey(intent.getStringExtra(EXTRA_FPS)),
             codec = CodecOption.fromKey(intent.getStringExtra(EXTRA_CODEC)),
-            encoderProfile = EncoderProfileOption.fromKey(
-                intent.getStringExtra(EXTRA_ENCODER_PROFILE),
-            ),
             bitrateMode = BitrateModeOption.fromKey(intent.getStringExtra(EXTRA_BITRATE_MODE)),
             bitrateAuto = intent.getBooleanExtra(EXTRA_BITRATE_AUTO, true),
             manualBitrateKbps = intent.getIntExtra(

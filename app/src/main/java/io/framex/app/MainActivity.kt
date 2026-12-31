@@ -166,4 +166,14 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+
+    override fun onStart() {
+        super.onStart()
+        RecorderRepository.setUiVisible(true)
+    }
+
+    override fun onStop() {
+        RecorderRepository.setUiVisible(false)
+        super.onStop()
+    }
 }

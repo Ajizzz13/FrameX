@@ -22,9 +22,6 @@ class SettingsPreferences(private val prefs: SharedPreferences) {
             codec = CodecOption.fromKey(
                 prefs.getString(KEY_CODEC, defaults.codec.key),
             ),
-            encoderProfile = EncoderProfileOption.fromKey(
-                prefs.getString(KEY_ENCODER_PROFILE, defaults.encoderProfile.key),
-            ),
             bitrateMode = BitrateModeOption.fromKey(
                 prefs.getString(KEY_BITRATE_MODE, defaults.bitrateMode.key),
             ),
@@ -51,7 +48,6 @@ class SettingsPreferences(private val prefs: SharedPreferences) {
             .putString(KEY_ORIENTATION, safe.orientation.key)
             .putString(KEY_FPS, safe.fps.key)
             .putString(KEY_CODEC, safe.codec.key)
-            .putString(KEY_ENCODER_PROFILE, safe.encoderProfile.key)
             .putString(KEY_BITRATE_MODE, safe.bitrateMode.key)
             .putBoolean(KEY_BITRATE_AUTO, safe.bitrateAuto)
             .putInt(KEY_MANUAL_BITRATE_KBPS, safe.manualBitrateKbps)
@@ -70,7 +66,6 @@ class SettingsPreferences(private val prefs: SharedPreferences) {
         private const val KEY_ORIENTATION = "settings_orientation"
         private const val KEY_FPS = "settings_fps"
         private const val KEY_CODEC = "settings_codec"
-        private const val KEY_ENCODER_PROFILE = "settings_encoder_profile"
         private const val KEY_BITRATE_MODE = "settings_bitrate_mode"
         private const val KEY_BITRATE_AUTO = "settings_bitrate_auto"
         private const val KEY_MANUAL_BITRATE_KBPS = "settings_manual_bitrate_kbps"
