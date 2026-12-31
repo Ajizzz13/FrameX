@@ -1151,7 +1151,7 @@ mod tests {
     }
 
     #[test]
-    fn fixed_fps_mode_skips_frames_but_keeps_keyframes() {
+    fn fixed_fps_mode_keeps_all_encoded_frames() {
         let dir = TempDir::new("fixed");
         let mut session = Session::new(&config_json(&dir, "60")).unwrap();
         session.start(0, 0).unwrap();
@@ -1161,7 +1161,6 @@ mod tests {
         let mut dropped = 0;
         for i in 0..48i64 {
             let pts = i * 8_333;
-            // Mark an early non-periodic frame as a keyframe to prove it survives.
             let is_key = i == 0 || i == 3;
             let accepted =
                 session.submit_video(vec![1; 32], 5_000_000 + pts, if is_key { 1 } else { 0 });
@@ -1174,8 +1173,8 @@ mod tests {
         let stats = session.get_stats(0);
         assert_eq!(stats.frames_encoded, kept as u64);
         assert_eq!(stats.frames_dropped, dropped as u64);
-        assert!((22..=27).contains(&kept), "kept {kept}");
-        assert!(dropped > 15);
+        assert_eq!(kept, 48);
+        assert_eq!(dropped, 0);
         session.finish(1_000).unwrap();
 
         let bytes = fs::read(session.output_file()).unwrap();

@@ -74,6 +74,11 @@ FrameX dirancang berjalan otomatis dalam 3 tier sesuai kapabilitas perangkat pen
    - Mengembangkan `RingBuffer` Rust yang sudah ada menjadi replay 30 sampai 120 detik yang sadar keyframe (*keyframe-aware*) dan nyaris nol alokasi ulang.
    - Memungkinkan penyimpanan momen penting secara instan tanpa overhead penulisan disk terus-menerus.
 
+5. **Isolasi Proses Service Perekam (`:recorder` + IPC, Rencana Pasca-v1.0)**
+   - Saat ini `RecordingService` sudah berjalan mandiri sebagai foreground service dan Compose berhenti melakukan recomposition saat `MainActivity` ditutup (`onStop()`).
+   - Untuk melepas seluruh heap proses UI Kotlin/Compose saat rekaman berjalan di latar belakang, `RecordingService` dapat dipindah ke proses terpisah (`android:process=":recorder"`).
+   - Catatan implementasi: membutuhkan penggantian state in-memory `RecorderRepository` (`StateFlow`) dengan jalur IPC (`Messenger` atau `AIDL`) antara proses UI dan `:recorder`, sementara mayoritas RSS (~110 MB SHR) tetap berasal dari shared library sistem dan buffer native codec/Rust.
+
 ---
 
 ### B. Tier 2: Enhanced (Non-Root + Shizuku)
