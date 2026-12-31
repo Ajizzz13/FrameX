@@ -599,7 +599,13 @@ impl Session {
         };
 
         if let Some(ring) = self.ring.as_mut() {
-            ring.push_raw(TrackKind::Video, normalized_pts, 0, is_keyframe, &owned_data);
+            ring.push_raw(
+                TrackKind::Video,
+                normalized_pts,
+                0,
+                is_keyframe,
+                &owned_data,
+            );
         }
 
         if let Some(prev) = self.prev_video.take() {
