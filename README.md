@@ -1,4 +1,17 @@
-# FrameX
+<p align="center">
+  <img src="docs/app-icon.svg" alt="FrameX icon" width="96" height="96" />
+</p>
+
+<h1 align="center">FrameX</h1>
+
+<p align="center">
+  <a href="https://github.com/Ajizzz13/FrameX/actions/workflows/build.yml"><img src="https://github.com/Ajizzz13/FrameX/actions/workflows/build.yml/badge.svg" alt="Build" /></a>
+  <a href="https://github.com/Ajizzz13/FrameX/releases/latest"><img src="https://img.shields.io/github/v/release/Ajizzz13/FrameX?label=release&amp;color=2997FF" alt="Latest release" /></a>
+  <a href="https://github.com/Ajizzz13/FrameX/releases"><img src="https://img.shields.io/github/downloads/Ajizzz13/FrameX/total?label=downloads&amp;color=2997FF" alt="Downloads" /></a>
+  <img src="https://img.shields.io/badge/Android-10%2B%20(API%2029%2B)-3DDC84?logo=android&amp;logoColor=white" alt="Android 10+ (API 29+)" />
+  <img src="https://img.shields.io/badge/Kotlin%20%2B%20Rust-1D1D1F?logo=rust&amp;logoColor=white" alt="Kotlin and Rust" />
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-PolyForm%20Noncommercial%201.0.0-blue" alt="PolyForm Noncommercial License 1.0.0" /></a>
+</p>
 
 Screen recorder for Android built around a zero-copy capture path, variable frame rate timestamps, adaptive bitrate, and an in-memory instant replay buffer.
 

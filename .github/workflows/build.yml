@@ -221,6 +221,7 @@ jobs:
         if: needs.android.outputs.release_signed == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ needs.android.outputs.release_tag }}
           APK_NAME: ${{ needs.android.outputs.apk_name }}
           CHECKSUM_NAME: ${{ needs.android.outputs.checksum_name }}
@@ -241,10 +242,10 @@ jobs:
             echo "PolyForm Noncommercial License 1.0.0 (noncommercial use only)."
           } > "${NOTES_FILE}"
 
-          if gh release view "${RELEASE_TAG}" >/dev/null 2>&1; then
+          if gh release view "${RELEASE_TAG}" --repo "${GH_REPO}" >/dev/null 2>&1; then
             if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
               echo "Updating assets on existing release ${RELEASE_TAG}..."
-              gh release upload "${RELEASE_TAG}" "dist/${APK_NAME}" "dist/${CHECKSUM_NAME}" --clobber
+              gh release upload "${RELEASE_TAG}" "dist/${APK_NAME}" "dist/${CHECKSUM_NAME}" --repo "${GH_REPO}" --clobber
             else
               echo "Release ${RELEASE_TAG} already exists; skipping automatic creation on push to main."
             fi
@@ -252,6 +253,7 @@ jobs:
             gh release create "${RELEASE_TAG}" \
               "dist/${APK_NAME}" \
               "dist/${CHECKSUM_NAME}" \
+              --repo "${GH_REPO}" \
               --target "${GITHUB_SHA}" \
               --title "FrameX ${RELEASE_TAG}" \
               --notes-file "${NOTES_FILE}"
