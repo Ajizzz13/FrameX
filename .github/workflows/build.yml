@@ -251,12 +251,9 @@ jobs:
           } > "${NOTES_FILE}"
 
           if gh release view "${RELEASE_TAG}" --repo "${GH_REPO}" >/dev/null 2>&1; then
-            if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
-              echo "Updating assets on existing release ${RELEASE_TAG}..."
-              gh release upload "${RELEASE_TAG}" "dist/${APK_NAME}" "dist/${CHECKSUM_NAME}" --repo "${GH_REPO}" --clobber
-            else
-              echo "Release ${RELEASE_TAG} already exists; skipping automatic creation on push to main."
-            fi
+            echo "Updating assets and release notes on existing release ${RELEASE_TAG}..."
+            gh release upload "${RELEASE_TAG}" "dist/${APK_NAME}" "dist/${CHECKSUM_NAME}" --repo "${GH_REPO}" --clobber
+            gh release edit "${RELEASE_TAG}" --repo "${GH_REPO}" --notes-file "${NOTES_FILE}"
           else
             gh release create "${RELEASE_TAG}" \
               "dist/${APK_NAME}" \
