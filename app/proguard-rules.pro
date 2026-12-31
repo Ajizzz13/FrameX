@@ -11,8 +11,5 @@
     public void onMicPcm(byte[], int, long);
 }
 
-# HiddenApiBypass reads ART structures through reflection on Android 14+.
--keep class org.lsposed.hiddenapibypass.** { *; }
-
 -keepattributes *Annotation*, Signature, InnerClasses, EnclosingMethod
 -dontwarn org.slf4j.**

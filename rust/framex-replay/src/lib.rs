@@ -10,7 +10,7 @@ use memmap2::MmapMut;
 
 const LENGTH_PREFIX_BYTES: usize = 4;
 const MIN_CAPACITY_BYTES: usize = 1024 * 1024;
-const MIN_SANE_CAPACITY_BYTES: usize = 512 * 1024 * 1024;
+const MIN_SANE_CAPACITY_BYTES: usize = 128 * 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TrackKind {
@@ -322,6 +322,8 @@ mod tests {
         assert_eq!(replay_capacity_bytes(8000, 60), 73_728_000);
         // Tiny requests still reserve a usable floor.
         assert_eq!(replay_capacity_bytes(100, 15), MIN_CAPACITY_BYTES);
+        // Very high bitrate requests are clamped to avoid excessive RAM usage.
+        assert_eq!(replay_capacity_bytes(100_000, 60), MIN_SANE_CAPACITY_BYTES);
     }
 
     #[test]

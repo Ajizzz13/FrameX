@@ -12,12 +12,13 @@ use std::fs::{self, File};
 use std::io::BufWriter;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Sender};
+use std::sync::mpsc::{self, SyncSender};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const MAX_PENDING_MUX_SAMPLES: usize = 4_000;
+const MAX_MUX_QUEUE_COMMANDS: usize = 512;
 const MAX_FRAME_DURATION_US: u32 = 2_000_000;
 const DEFAULT_LAST_FRAME_DURATION_US: u32 = 16_667;
 const MAX_POOLED_SAMPLE_BUFFERS: usize = 32;
@@ -162,7 +163,7 @@ enum MuxCommand {
 }
 
 struct MuxWorker {
-    sender: Option<Sender<MuxCommand>>,
+    sender: Option<SyncSender<MuxCommand>>,
     handle: Option<JoinHandle<()>>,
     error: Arc<Mutex<Option<String>>>,
 }
@@ -172,7 +173,7 @@ impl MuxWorker {
         mut writer: FragmentWriter<BufWriter<File>>,
         pool: SamplePool,
     ) -> Result<Self, String> {
-        let (sender, receiver) = mpsc::channel::<MuxCommand>();
+        let (sender, receiver) = mpsc::sync_channel::<MuxCommand>(MAX_MUX_QUEUE_COMMANDS);
         let error = Arc::new(Mutex::new(None));
         let worker_error = Arc::clone(&error);
         let handle = std::thread::Builder::new()

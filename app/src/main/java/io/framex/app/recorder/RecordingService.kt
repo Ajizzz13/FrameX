@@ -616,6 +616,25 @@ class RecordingService : Service() {
         }
     }
 
+    private fun displayActiveRefreshRateHz(): Float {
+        val display = getSystemService(DisplayManager::class.java)
+            ?.getDisplay(Display.DEFAULT_DISPLAY)
+            ?: return 0f
+        val active = try {
+            display.mode.refreshRate
+        } catch (_: Throwable) {
+            0f
+        }
+        if (active > 0f) return active
+        val current = try {
+            display.refreshRate
+        } catch (_: Throwable) {
+            0f
+        }
+        if (current > 0f) return current
+        return displayPeakRefreshRateHz()
+    }
+
     private fun isDisplayCurrentlyLandscape(): Boolean {
         val display = getSystemService(DisplayManager::class.java)
             ?.getDisplay(Display.DEFAULT_DISPLAY)
@@ -674,16 +693,20 @@ class RecordingService : Service() {
         )
     }
 
-    private fun findEncoderInfo(mime: String): MediaCodecInfo? {
+    private fun isHardwareEncoder(info: MediaCodecInfo): Boolean =
+        info.isHardwareAccelerated && !info.isSoftwareOnly
+
+    private fun findHardwareEncoderCandidates(mime: String): List<MediaCodecInfo> {
         val infos = try {
             MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos
         } catch (_: Throwable) {
-            return null
+            return emptyList()
         }
-        val encoders = infos.filter { info ->
-            info.isEncoder && info.supportedTypes.any { it.equals(mime, ignoreCase = true) }
+        return infos.filter { info ->
+            info.isEncoder &&
+                isHardwareEncoder(info) &&
+                info.supportedTypes.any { it.equals(mime, ignoreCase = true) }
         }
-        return encoders.firstOrNull { it.isHardwareAccelerated } ?: encoders.firstOrNull()
     }
 
     private fun createVideoEncoder(size: CaptureDimensions): CreatedEncoder {
@@ -695,73 +718,121 @@ class RecordingService : Service() {
             CodecOption.HEVC -> listOf(MediaFormat.MIMETYPE_VIDEO_HEVC to "HEVC")
             CodecOption.H264 -> listOf(MediaFormat.MIMETYPE_VIDEO_AVC to "H.264")
         }
+        val frameRate = resolvedEncoderFrameRate()
+        val activeDisplayHz = displayActiveRefreshRateHz()
+        val hardwareByMime = candidates.map { (mime, label) ->
+            Triple(mime, label, findHardwareEncoderCandidates(mime))
+        }
+        val tried = mutableSetOf<String>()
         var lastError: String? = null
-        for ((mime, label) in candidates) {
-            val info = findEncoderInfo(mime)
-            if (info == null) {
-                lastError = "$label encoder not found"
-                continue
-            }
-            var createdCodec: MediaCodec? = null
-            var createdSurface: Surface? = null
-            var thread: HandlerThread? = null
-            try {
-                val encoderCaps = try {
-                    info.getCapabilitiesForType(mime).encoderCapabilities
+
+        // Pass 1: hardware encoders advertising full size and frame rate support.
+        for ((mime, label, infos) in hardwareByMime) {
+            for (info in infos) {
+                val videoCaps = try {
+                    info.getCapabilitiesForType(mime).videoCapabilities
                 } catch (_: Throwable) {
                     null
                 }
-                val requestedMode = if (settings.bitrateMode == BitrateModeOption.CBR) {
-                    MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR
-                } else {
-                    MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR
+                if (videoCaps?.areSizeAndRateSupported(size.width, size.height, frameRate.toDouble()) != true) {
+                    continue
                 }
-                val resolvedMode = if (encoderCaps?.isBitrateModeSupported(requestedMode) == true) {
-                    requestedMode
-                } else {
-                    MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR
-                }
-                val frameRate = resolvedEncoderFrameRate()
-                val activeDisplayHz = displayPeakRefreshRateHz()
-                val format = MediaFormat.createVideoFormat(mime, size.width, size.height).apply {
-                    setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
-                    setInteger(MediaFormat.KEY_BIT_RATE, settings.bitrateKbps * 1000)
-                    setInteger(MediaFormat.KEY_FRAME_RATE, frameRate)
-                    setInteger(MediaFormat.KEY_OPERATING_RATE, frameRate)
-                    setInteger(MediaFormat.KEY_PRIORITY, 0)
-                    // Only cap raw input frames pre-encode when the VirtualDisplay runs faster than
-                    // the chosen FPS target, avoiding jitter drops when Hz matches or is below FPS.
-                    if (!settings.fps.isAuto && activeDisplayHz > settings.fps.hintFps + 1f) {
-                        setFloat(MAX_FPS_TO_ENCODER_KEY, settings.fps.hintFps.toFloat())
-                    }
-                    // Avoid KEY_LATENCY=1 so MediaTek/C2 encoders can pipeline freely without stalling input fences.
-                    setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
-                    setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0)
-                    setInteger(MediaFormat.KEY_BITRATE_MODE, resolvedMode)
-                }
-                val codecThread = HandlerThread("framex-video-$label").also { it.start() }
-                thread = codecThread
-                val codec = MediaCodec.createByCodecName(info.name)
-                createdCodec = codec
-                codecMime = mime
-                codec.setCallback(VideoCallback(), Handler(codecThread.looper))
-                codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-                val surface = codec.createInputSurface()
-                createdSurface = surface
-                codec.start()
-                encoderThread = codecThread
-                return CreatedEncoder(codec, surface, mime, label, resolvedMode, frameRate)
-            } catch (t: Throwable) {
-                lastError = t.message ?: t.javaClass.simpleName
-                runCatching { createdSurface?.release() }
-                runCatching { createdCodec?.release() }
-                runCatching { thread?.quitSafely() }
+                tried.add(info.name)
+                val result = tryConfigureVideoEncoder(info, mime, label, size, frameRate, activeDisplayHz)
+                if (result.first != null) return result.first!!
+                lastError = result.second
             }
         }
-        val detail = lastError ?: getString(R.string.error_no_encoder)
+
+        // Pass 2: hardware encoders supporting the size even if OEM rate tables are conservative.
+        for ((mime, label, infos) in hardwareByMime) {
+            for (info in infos) {
+                if (info.name in tried) continue
+                val videoCaps = try {
+                    info.getCapabilitiesForType(mime).videoCapabilities
+                } catch (_: Throwable) {
+                    null
+                }
+                if (videoCaps?.isSizeSupported(size.width, size.height) != true) {
+                    continue
+                }
+                tried.add(info.name)
+                val result = tryConfigureVideoEncoder(info, mime, label, size, frameRate, activeDisplayHz)
+                if (result.first != null) return result.first!!
+                lastError = result.second
+            }
+        }
+
+        val failureMessage = lastError ?: run {
+            val requestedLabel = candidates.joinToString("/") { it.second }
+            "No hardware $requestedLabel encoder supports ${size.width}x${size.height}@${frameRate}fps"
+        }
         throw RecordingFailure(
-            if (settings.codec == CodecOption.AUTO) getString(R.string.error_no_encoder) else detail,
+            if (settings.codec == CodecOption.AUTO) getString(R.string.error_no_encoder) else failureMessage,
         )
+    }
+
+    private fun tryConfigureVideoEncoder(
+        info: MediaCodecInfo,
+        mime: String,
+        label: String,
+        size: CaptureDimensions,
+        frameRate: Int,
+        activeDisplayHz: Float,
+    ): Pair<CreatedEncoder?, String?> {
+        var createdCodec: MediaCodec? = null
+        var createdSurface: Surface? = null
+        var thread: HandlerThread? = null
+        return try {
+            val encoderCaps = try {
+                info.getCapabilitiesForType(mime).encoderCapabilities
+            } catch (_: Throwable) {
+                null
+            }
+            val requestedMode = if (settings.bitrateMode == BitrateModeOption.CBR) {
+                MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR
+            } else {
+                MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR
+            }
+            val resolvedMode = if (encoderCaps?.isBitrateModeSupported(requestedMode) == true) {
+                requestedMode
+            } else {
+                MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR
+            }
+            val format = MediaFormat.createVideoFormat(mime, size.width, size.height).apply {
+                setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
+                setInteger(MediaFormat.KEY_BIT_RATE, settings.bitrateKbps * 1000)
+                setInteger(MediaFormat.KEY_FRAME_RATE, frameRate)
+                setInteger(MediaFormat.KEY_OPERATING_RATE, frameRate)
+                setInteger(MediaFormat.KEY_PRIORITY, 0)
+                // Only cap raw input frames pre-encode when the active display runs faster than
+                // the chosen FPS target, avoiding jitter drops when Hz matches or is below FPS.
+                if (!settings.fps.isAuto && activeDisplayHz > settings.fps.hintFps + 1f) {
+                    setFloat(MAX_FPS_TO_ENCODER_KEY, settings.fps.hintFps.toFloat())
+                }
+                // Avoid KEY_LATENCY=1 so MediaTek/C2 encoders can pipeline freely without stalling input fences.
+                setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
+                setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0)
+                setInteger(MediaFormat.KEY_BITRATE_MODE, resolvedMode)
+            }
+            val codecThread = HandlerThread("framex-video-$label").also { it.start() }
+            thread = codecThread
+            val codec = MediaCodec.createByCodecName(info.name)
+            createdCodec = codec
+            codec.setCallback(VideoCallback(), Handler(codecThread.looper))
+            codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            val surface = codec.createInputSurface()
+            createdSurface = surface
+            codecMime = mime
+            codec.start()
+            encoderThread = codecThread
+            CreatedEncoder(codec, surface, mime, label, resolvedMode, frameRate) to null
+        } catch (t: Throwable) {
+            runCatching { createdSurface?.release() }
+            runCatching { createdCodec?.release() }
+            runCatching { thread?.quitSafely() }
+            null to (t.message ?: t.javaClass.simpleName)
+        }
     }
 
     private fun resolvedEncoderFrameRate(): Int {

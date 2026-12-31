@@ -1,9 +1,9 @@
 //! Variable frame rate pacing.
 //!
 //! Auto mode never drops a frame: encoder timestamps flow straight through.
-//! Fixed modes are hints that skip frames whose timestamp lands inside the
-//! previous frame's interval. Keyframes are never dropped because later
-//! inter-coded frames depend on them.
+//! Fixed modes are pre-encode hints configured on the encoder; encoded frames
+//! are never dropped post-encode because skipping inter-coded P-frames breaks
+//! the reference chain until the next keyframe.
 
 use crate::config::FpsMode;
 use std::collections::VecDeque;
@@ -12,26 +12,12 @@ const FPS_WINDOW_US: i64 = 1_000_000;
 
 /// Pure decision helper used by the pacer and by tests.
 pub fn should_drop_frame(
-    mode: FpsMode,
-    pts_us: i64,
-    last_kept_pts_us: Option<i64>,
-    is_keyframe: bool,
+    _mode: FpsMode,
+    _pts_us: i64,
+    _last_kept_pts_us: Option<i64>,
+    _is_keyframe: bool,
 ) -> bool {
-    match mode {
-        FpsMode::Auto => false,
-        FpsMode::Fixed(fps) => {
-            if is_keyframe {
-                return false;
-            }
-            match last_kept_pts_us {
-                Some(last) => {
-                    let interval = (1_000_000i64 / fps.max(1) as i64).max(1);
-                    pts_us - last < interval
-                }
-                None => false,
-            }
-        }
-    }
+    false
 }
 
 fn prune_window(window: &mut VecDeque<i64>, latest: i64) {
@@ -165,7 +151,7 @@ mod tests {
     }
 
     #[test]
-    fn fixed_60_from_120fps_input_writes_about_sixty_frames() {
+    fn fixed_60_never_drops_encoded_frames_post_encode() {
         let mut pacer = FramePacing::new(FpsMode::Fixed(60));
         let pts = generate_pts(120, 242);
         let mut kept = Vec::new();
@@ -174,17 +160,12 @@ mod tests {
                 kept.push(t);
             }
         }
-        // 242 input frames = 2.008 s at 120 fps, so roughly 120 kept frames.
-        assert!((119..=122).contains(&kept.len()), "kept {}", kept.len());
-        assert!((pacer.recorded_fps() - 60.0).abs() < 1.5);
-        assert!((pacer.game_fps_estimated() - 120.0).abs() < 1.0);
-        assert!(pacer.frames_dropped() > 100);
-        // Kept timestamps preserve the exact original presentation times.
+        assert_eq!(kept.len(), pts.len());
+        assert_eq!(pacer.frames_dropped(), 0);
+        assert_eq!(pacer.frames_encoded(), pts.len() as u64);
+        assert!((pacer.recorded_fps() - 120.0).abs() < 0.5);
+        assert!((pacer.game_fps_estimated() - 120.0).abs() < 0.5);
         assert_eq!(kept[0], 0);
-        for pair in kept.windows(2) {
-            assert!(pair[1] - pair[0] >= 1_000_000 / 60);
-            assert!(pts.contains(&pair[0]));
-        }
     }
 
     #[test]
@@ -214,9 +195,14 @@ mod tests {
     }
 
     #[test]
-    fn keyframes_are_never_dropped_even_inside_the_interval() {
+    fn no_encoded_frames_are_dropped_even_inside_the_interval() {
         assert!(!should_drop_frame(FpsMode::Fixed(60), 5_000, Some(0), true));
-        assert!(should_drop_frame(FpsMode::Fixed(60), 5_000, Some(0), false));
+        assert!(!should_drop_frame(
+            FpsMode::Fixed(60),
+            5_000,
+            Some(0),
+            false
+        ));
         assert!(!should_drop_frame(
             FpsMode::Fixed(60),
             16_666,
@@ -229,13 +215,12 @@ mod tests {
         let mut pacer = FramePacing::new(FpsMode::Fixed(60));
         assert!(!pacer.should_drop(0, true));
         assert!(!pacer.should_drop(1_000, true));
-        assert_eq!(pacer.frames_dropped(), 0);
-        // Non-keyframes inside the interval after the newest keyframe are
-        // skipped; the first frame outside it is kept.
-        assert!(pacer.should_drop(2_000, false));
-        assert!(pacer.should_drop(16_000, false));
+        assert!(!pacer.should_drop(2_000, false));
+        assert!(!pacer.should_drop(16_000, false));
         assert!(!pacer.should_drop(17_666, false));
         assert!(!pacer.should_drop(20_000, true));
+        assert_eq!(pacer.frames_dropped(), 0);
+        assert_eq!(pacer.frames_encoded(), 6);
     }
 
     #[test]

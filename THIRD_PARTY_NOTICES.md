@@ -10,14 +10,6 @@ Low-latency audio stream library used for microphone capture on Android.
 - License: Apache License 2.0
 - Copyright: The Android Open Source Project
 
-## HiddenApiBypass
-
-Used on Android 14 and newer to request a virtual display refresh rate through the platform's hidden `MediaProjection.createVirtualDisplay(VirtualDisplayConfig.Builder, ...)` overload.
-
-- Project: HiddenApiBypass (`org.lsposed.hiddenapibypass:hiddenapibypass:6.1`)
-- License: Apache License 2.0
-- Copyright: LSPosed contributors
-
 ## AndroidX and Kotlin
 
 The Android shell uses AndroidX Core, Activity Compose, Lifecycle, Jetpack Compose, Material 3, Kotlin, and kotlinx.coroutines.
